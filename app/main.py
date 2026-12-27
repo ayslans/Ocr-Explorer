@@ -315,8 +315,8 @@ async def extract_and_sanitize_pdf(
 
     try:
         extractor = OpenAIOCRExtractor()
-        raw_text, sanitized_text, replaced_pii = await extractor.extract_and_sanitize(
-            pdf_path=pdf_path, user_id=user_id
+        raw_text, sanitized_text, replaced_pii, unverified_numbers = (
+            await extractor.extract_and_sanitize(pdf_path=pdf_path, user_id=user_id)
         )
 
         sanitized_file_path = sanitized_output_dir / f"{document_id}.txt"
@@ -347,6 +347,7 @@ async def extract_and_sanitize_pdf(
         payload_data = {
             "sanitized_text": sanitized_text,
             "pii_occurrences_pseudonymized": replaced_pii,
+            "unverified_numbers": unverified_numbers,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
         if include_raw:

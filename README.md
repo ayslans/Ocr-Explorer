@@ -124,7 +124,15 @@ dados = json.loads(fernet.decrypt(resposta["encrypted_data"]))
 print(dados["sanitized_text"])
 ```
 
-O conteúdo decifrado traz `sanitized_text`, `pii_occurrences_pseudonymized` e `timestamp`. O texto tratado também fica em `data/sanitized/<document_id>.txt`.
+O conteúdo decifrado traz `sanitized_text`, `pii_occurrences_pseudonymized`, `unverified_numbers` e `timestamp`. O texto tratado também fica em `data/sanitized/<document_id>.txt`.
+
+O campo `unverified_numbers` ajuda na conferência da transcrição:
+
+| Valor | Significado |
+|---|---|
+| `[]` | Todos os números do texto embutido no PDF aparecem na transcrição |
+| `["13,5"]` | Números do PDF ausentes na transcrição. Confira-os no original |
+| `null` | Documento digitalizado, sem texto embutido para comparar |
 
 Para receber o texto original em `raw_text`, acrescente `?include_raw=true` ao endereço. Ele não é gravado em disco.
 
@@ -150,6 +158,7 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 | `app/auth.py` | Validação do token JWT |
 | `app/extractor.py` | Transcrição pela OpenAI |
 | `app/privacy.py` | Detecção e tratamento de dados pessoais |
+| `app/verification.py` | Conferência dos números da transcrição |
 | `app/crypto.py` | Cifragem Fernet |
 | `app/monitor.py` | Auditoria e indicadores |
 | `app/config.py` | Leitura das variáveis de ambiente |
@@ -161,7 +170,7 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 - **Revogação de tokens:** um token vale até expirar. Para invalidar todos de uma vez, troque o `JWT_SECRET`. Prefira validades curtas.
 - **Documentação aberta:** `/docs` e `/openapi.json` descrevem a API sem exigir token.
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
-- **Transcrição por modelo generalista:** pode haver erros ou omissões. Confira nomes, valores e unidades com o PDF original.
+- **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original.
 - **Detecção de dados pessoais:** nomes e endereços sem rótulo dependem de o modelo reconhecê-los, e RG e datas de nascimento sem rótulo permanecem no texto. Revise o resultado antes de compartilhá-lo.
 - **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
 - **Transporte:** a API não oferece HTTPS. Em produção, use um proxy com TLS.

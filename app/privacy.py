@@ -3,7 +3,6 @@ import re
 from collections.abc import Callable, Iterable
 
 from app.config import Config
-from app.monitor import ISOMetricsTracker
 
 # Regex patterns for Brazilian PII
 CPF_PATTERN = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
@@ -104,8 +103,6 @@ def sanitize_extracted_data(
     ):
         sanitized_text, count = _replace(pattern, replacement, sanitized_text)
         replacements_count += count
-    if replacements_count:
-        ISOMetricsTracker.record_leak_prevention(replacements_count)
 
     # 1. Pseudonymize CPFs
     cpfs = CPF_PATTERN.findall(sanitized_text)
@@ -113,20 +110,17 @@ def sanitize_extracted_data(
         pseudo = generate_pseudonym(cpf)
         sanitized_text = sanitized_text.replace(cpf, pseudo)
         replacements_count += 1
-        ISOMetricsTracker.record_leak_prevention()
 
     # 2. Redact Emails and Phones
     emails = EMAIL_PATTERN.findall(sanitized_text)
     for email in set(emails):
         sanitized_text = sanitized_text.replace(email, "[EMAIL_REDACTED]")
         replacements_count += 1
-        ISOMetricsTracker.record_leak_prevention()
 
     phones = PHONE_PATTERN.findall(sanitized_text)
     for phone in set(phones):
         sanitized_text = sanitized_text.replace(phone, "[TELEPHONE_REDACTED]")
         replacements_count += 1
-        ISOMetricsTracker.record_leak_prevention()
 
     # 3. Detect and Pseudonymize Names (by identifying patterns like "Paciente: Name")
     # We find names, but keep the structural label like "Paciente: "
@@ -143,6 +137,5 @@ def sanitize_extracted_data(
             start, end = match.span(1)
             sanitized_text = sanitized_text[:start] + pseudo_name + sanitized_text[end:]
             replacements_count += 1
-            ISOMetricsTracker.record_leak_prevention()
 
     return sanitized_text, replacements_count

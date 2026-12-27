@@ -2,6 +2,7 @@ import asyncio
 import base64
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ValidationError
@@ -9,6 +10,7 @@ from pypdf import PdfReader
 
 from app.config import Config
 from app.monitor import ISOMetricsTracker, log_audit_event
+from app.verification import find_missing_numbers
 
 TRANSCRIPTION_INSTRUCTIONS = (
     "Transcreva integralmente o documento em Markdown, no idioma original, na ordem "
@@ -27,15 +29,32 @@ class Transcription(BaseModel):
     addresses: list[str]
 
 
+class Extraction(NamedTuple):
+    raw_text: str
+    sanitized_text: str
+    replaced_pii: int
+    unverified_numbers: list[str] | None
+
+
+def _read_pdf(pdf_path: Path) -> tuple[int, str]:
+    """Returns the page count and the text layer, empty if absent or unreadable."""
+    pages = PdfReader(pdf_path).pages
+    try:
+        return len(pages), "\n".join(page.extract_text() for page in pages)
+    except Exception:  # noqa: BLE001 - only the number check depends on this text
+        return len(pages), ""
+
+
 class OpenAIOCRExtractor:
     def __init__(self):
         self.model = Config.OPENAI_MODEL
 
     async def extract_text_from_pdf(
         self, pdf_path: Path, user_id: str = "system"
-    ) -> Transcription:
+    ) -> tuple[Transcription, str]:
         """
         Transcribes the PDF with an OpenAI model asynchronously.
+        Returns the transcription and the text layer embedded in the PDF.
         Tracks execution latency and records ISO 27004 metrics.
         """
         if not pdf_path.exists():
@@ -85,18 +104,17 @@ class OpenAIOCRExtractor:
                 )
                 # Assume 1 page for mock
                 ISOMetricsTracker.record_success(latency=latency, pages=1)
-                return Transcription(
+                mock_transcription = Transcription(
                     markdown=mock_text,
                     person_names=["João da Silva", "Carlos Ferreira"],
                     addresses=[],
                 )
+                return mock_transcription, ""
 
             # Execute async OCR call using context manager for safe cleanups
             pdf_bytes = await asyncio.to_thread(pdf_path.read_bytes)
             pdf_base64 = base64.b64encode(pdf_bytes).decode()
-            pages_count = await asyncio.to_thread(
-                lambda: len(PdfReader(pdf_path).pages)
-            )
+            pages_count, source_text = await asyncio.to_thread(_read_pdf, pdf_path)
             async with AsyncOpenAI(api_key=Config.OPENAI_API_KEY) as client:
                 response = await client.responses.parse(
                     model=self.model,
@@ -140,7 +158,7 @@ class OpenAIOCRExtractor:
             )
 
             ISOMetricsTracker.record_success(latency=latency, pages=pages_count)
-            return transcription
+            return transcription, source_text
 
         except Exception as e:
             if isinstance(e, ValidationError):
@@ -159,20 +177,26 @@ class OpenAIOCRExtractor:
 
     async def extract_and_sanitize(
         self, pdf_path: Path, user_id: str = "system"
-    ) -> tuple[str, str, int]:
+    ) -> Extraction:
         """
         Executes both extraction and LGPD-compliant sanitization asynchronously.
-        Returns (raw_text, sanitized_text, privacy_replacements_count).
         """
         from app.privacy import sanitize_extracted_data
 
-        transcription = await self.extract_text_from_pdf(pdf_path, user_id=user_id)
-        raw_text = transcription.markdown
-        sanitized_text, replacement_count = sanitize_extracted_data(
-            raw_text, transcription.person_names, transcription.addresses
+        transcription, source_text = await self.extract_text_from_pdf(
+            pdf_path, user_id=user_id
         )
+        raw_text = transcription.markdown
+        personal_data = transcription.person_names, transcription.addresses
+        sanitized_text, replacement_count = sanitize_extracted_data(
+            raw_text, *personal_data
+        )
+        # Compare sanitized texts so that personal numbers never reach the list
+        sanitized_source, _ = sanitize_extracted_data(source_text, *personal_data)
+        unverified_numbers = find_missing_numbers(sanitized_source, sanitized_text)
 
         ISOMetricsTracker.record_pii(count=replacement_count)
+        ISOMetricsTracker.record_leak_prevention(count=replacement_count)
 
         log_audit_event(
             user_id=user_id,
@@ -182,4 +206,6 @@ class OpenAIOCRExtractor:
             details=f"Sanitized {replacement_count} PII identifiers",
         )
 
-        return raw_text, sanitized_text, replacement_count
+        return Extraction(
+            raw_text, sanitized_text, replacement_count, unverified_numbers
+        )

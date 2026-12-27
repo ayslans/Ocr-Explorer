@@ -139,6 +139,7 @@ class TestExtractRoute:
         decrypted_json = CryptoEngine.decrypt(encrypted, Config.CRYPTO_KEY)
         payload = json.loads(decrypted_json)
         assert "raw_text" not in payload
+        assert payload["unverified_numbers"] is None
         assert "sanitized_text" in payload
         assert "pii_occurrences_pseudonymized" in payload
         assert "timestamp" in payload

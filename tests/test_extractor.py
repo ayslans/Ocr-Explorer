@@ -75,9 +75,9 @@ async def test_pdf_is_transcribed(fake_openai, two_page_pdf, monkeypatch):
         lambda **metrics: pages.append(metrics["pages"]),
     )
 
-    text = await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
+    transcription, _ = await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
 
-    assert text.markdown == "texto do laudo"
+    assert transcription.markdown == "texto do laudo"
     assert pages == [2]
     assert sent["path"].endswith("/responses")
     assert sent["store"] is False
@@ -115,8 +115,8 @@ async def test_one_extraction_counts_once(
 
 async def test_model_names_reach_sanitization(fake_openai, two_page_pdf):
     fake_openai[1].update(text="Atendi Ana Lima hoje.", names=["Ana Lima"])
-    _, sanitized, _ = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
-    assert "Ana Lima" not in sanitized
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert "Ana Lima" not in result.sanitized_text
 
 
 async def test_truncated_reply_does_not_leak_text(fake_openai, two_page_pdf, caplog):
@@ -124,3 +124,32 @@ async def test_truncated_reply_does_not_leak_text(fake_openai, two_page_pdf, cap
     with pytest.raises(RuntimeError, match="incompleta") as error:
         await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
     assert "Ana" not in str(error.value) + caplog.text
+
+
+async def test_changed_number_is_reported_without_personal_data(
+    fake_openai, two_page_pdf, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(Config, "ISO_METRICS_PATH", tmp_path / "metrics.json")
+    monkeypatch.setattr(
+        "pypdf.PageObject.extract_text", lambda _: "Hb 13,5 CPF 123.456.789-00"
+    )
+    fake_openai[1]["text"] = "Hb 18,5 CPF 123.456.789-00"
+
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+
+    assert result.unverified_numbers == ["13,5"]
+    assert result.replaced_pii == 1
+    metrics = json.loads(Config.ISO_METRICS_PATH.read_text())
+    assert metrics["data_leaks_prevented"] == 1
+
+
+async def test_unreadable_text_layer_does_not_block_transcription(
+    fake_openai, two_page_pdf, monkeypatch
+):
+    def broken(_):
+        raise ValueError("fonte inválida")
+
+    monkeypatch.setattr("pypdf.PageObject.extract_text", broken)
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert result.raw_text == "texto do laudo"
+    assert result.unverified_numbers is None
