@@ -2,6 +2,7 @@ import asyncio
 import gc
 import json
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -237,29 +238,36 @@ def _delete_expired_files(directory: Path, retention_limit: datetime, user_id: s
 
     deleted_count = 0
     for file_path in directory.glob("*"):
-        if file_path.is_file():
+        # Files from older versions may be named after the patient
+        is_id = re.fullmatch(r"[0-9a-f]{32}", file_path.stem)
+        resource = str(directory / (file_path.name if is_id else "[nome omitido]"))
+        try:
+            if not file_path.is_file():
+                continue
             file_mtime = datetime.fromtimestamp(
                 file_path.stat().st_mtime, tz=timezone.utc
             )
-            if file_mtime < retention_limit:
-                try:
-                    file_path.unlink()
-                    deleted_count += 1
-                    log_audit_event(
-                        user_id=user_id,
-                        action="LGPD_RETENTION_DELETE",
-                        resource=str(file_path),
-                        status="SUCCESS",
-                        details=f"Retention period of {Config.DATA_RETENTION_DAYS} days exceeded",
-                    )
-                except Exception as e:  # noqa: BLE001
-                    log_audit_event(
-                        user_id=user_id,
-                        action="LGPD_RETENTION_DELETE",
-                        resource=str(file_path),
-                        status="FAILED",
-                        details=f"Error: {e!s}",
-                    )
+            if file_mtime >= retention_limit:
+                continue
+            file_path.unlink()
+            deleted_count += 1
+            log_audit_event(
+                user_id=user_id,
+                action="LGPD_RETENTION_DELETE",
+                resource=resource,
+                status="SUCCESS",
+                details=f"Retention period of {Config.DATA_RETENTION_DAYS} days exceeded",
+            )
+        except FileNotFoundError:
+            continue  # a request has just removed its own file
+        except Exception as e:  # noqa: BLE001
+            log_audit_event(
+                user_id=user_id,
+                action="LGPD_RETENTION_DELETE",
+                resource=resource,
+                status="FAILED",
+                details=f"Error: {type(e).__name__}",  # the message quotes the path
+            )
 
     log_audit_event(
         user_id=user_id,

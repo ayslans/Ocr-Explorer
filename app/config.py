@@ -43,6 +43,8 @@ class Config:
         # Validate critical configs
         if len(cls.JWT_SECRET) < 32:
             raise RuntimeError("JWT_SECRET must be set with at least 32 characters")
+        if cls.DATA_RETENTION_DAYS < 1:
+            raise RuntimeError("DATA_RETENTION_DAYS must be at least 1")
         # pragma: allowlist nextline secret
         if not cls.OPENAI_API_KEY or cls.OPENAI_API_KEY == "your_openai_api_key_here":
             print(

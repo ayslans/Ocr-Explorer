@@ -76,7 +76,7 @@ Nesse modo, a API fica em `http://localhost:8000`, sem HTTPS. Para abrir a docum
 | `ENABLE_DOCS` | Com `true`, abre `/docs` sem exigir token | Documentação fechada |
 | `AIKIDO_API_KEY` | Varredura da imagem Docker | Etapa ignorada |
 
-Para as demais variáveis, mantenha os valores do `.env.example`. A aplicação avisa na inicialização quando falta `OPENAI_API_KEY`, `CRYPTO_KEY` ou `ANONYMIZATION_SALT`.
+Para as demais variáveis, mantenha os valores do `.env.example`. `DATA_RETENTION_DAYS` precisa ser no mínimo 1. A aplicação avisa na inicialização quando falta `OPENAI_API_KEY`, `CRYPTO_KEY` ou `ANONYMIZATION_SALT`.
 
 Para gerar os segredos:
 
@@ -105,6 +105,8 @@ O comando também exibe o identificador do token. Guarde-o para revogar o acesso
 ```bash
 python scripts/revoke_token.py <identificador>
 ```
+
+No Docker: `docker compose exec ocr_extractor python scripts/revoke_token.py <identificador>`.
 
 Sem o identificador, troque o `JWT_SECRET`, o que invalida todos os tokens. Guarde o `JWT_SECRET` apenas no servidor e entregue aos clientes somente o token.
 
@@ -186,6 +188,6 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
 - **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original.
-- **Detecção de dados pessoais:** dados sem rótulo, como os de tabelas, dependem de o modelo reconhecê-los. Em `unverified_numbers`, pode aparecer um número pessoal que o modelo transcreveu errado. Na linha de um endereço com rótulo, um resultado escrito sem dois-pontos (`Glicose 99`) pode ser ocultado. Revise o resultado antes de compartilhá-lo.
+- **Detecção de dados pessoais:** dados sem rótulo, como os de tabelas, dependem de o modelo reconhecê-los. Um nome de uma só palavra pode coincidir com um termo clínico escrito com inicial maiúscula. Em `unverified_numbers`, pode aparecer um número pessoal que o modelo transcreveu errado. Na linha de um endereço com rótulo, um resultado escrito sem dois-pontos (`Glicose 99`) pode ser ocultado. Revise o resultado antes de compartilhá-lo.
 - **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
 - **Transporte:** a execução direta em Python não oferece HTTPS. Use-a somente na própria máquina.
