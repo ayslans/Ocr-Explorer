@@ -131,25 +131,6 @@ class TestExtractRoute:
         assert response.json()["filename"] == "laudo.pdf"
 
 
-@pytest.mark.security
-class TestApiKey:
-    """Autenticação pelo cabeçalho X-API-Key."""
-
-    @pytest.mark.parametrize(
-        ("headers", "status"),
-        [({}, 401), ({"X-API-Key": "errada"}, 401), ({"X-API-Key": "certa"}, 400)],
-    )
-    def test_key_is_enforced_when_configured(
-        self, client: TestClient, monkeypatch, headers, status
-    ):
-        monkeypatch.setattr(Config, "API_KEY", "certa", raising=False)
-        # 400 = passou pela autenticação e parou na validação do PDF
-        files = {"file": ("a.txt", b"x", "text/plain")}
-        assert (
-            client.post("/extract", files=files, headers=headers).status_code == status
-        )
-
-
 def test_retention_covers_raw_and_sanitized(tmp_path, monkeypatch):
     monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
     expired = time.time() - (Config.DATA_RETENTION_DAYS + 1) * 86400

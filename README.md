@@ -1,6 +1,6 @@
 # Ocr-Explorer
 
-API em FastAPI que extrai o texto de documentos médicos em PDF com o OCR da Mistral AI, protege os dados pessoais encontrados e devolve o resultado cifrado.
+API em FastAPI que extrai o texto de documentos médicos em PDF com um modelo da OpenAI, protege os dados pessoais encontrados e devolve o resultado cifrado.
 
 O projeto foi desenhado com a LGPD e a ISO/IEC 27004:2016 como referências: pseudonimização, retenção limitada, trilha de auditoria e indicadores. Isso não equivale a uma certificação de conformidade.
 
@@ -8,16 +8,16 @@ O projeto foi desenhado com a LGPD e a ISO/IEC 27004:2016 como referências: pse
 
 ```mermaid
 flowchart LR
-    A[PDF em POST /extract] --> B[Autenticação e validação]
-    B --> C[OCR da Mistral]
+    A[PDF em POST /extract] --> B[Validação]
+    B --> C[Transcrição pela OpenAI]
     C --> D[Pseudonimização]
     D --> E[Textos em data/]
     E --> F[Remoção do PDF e dos textos vencidos]
     F --> G[Resposta cifrada com Fernet]
 ```
 
-1. A API confere a chave de acesso, a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
-2. O PDF é enviado à Mistral, que devolve o texto em Markdown.
+1. A API confere a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
+2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown. Transcrições vazias ou interrompidas são recusadas.
 3. Os dados pessoais são tratados conforme a tabela abaixo.
 4. O texto original vai para `data/raw` e o tratado para `data/sanitized`. O PDF é apagado.
 5. Textos mais antigos que `DATA_RETENTION_DAYS` são removidos das duas pastas.
@@ -32,7 +32,7 @@ flowchart LR
 
 ## Como rodar
 
-Copie `.env.example` para `.env` e preencha os valores. Sem `MISTRAL_API_KEY`, a API responde com um laudo fictício, útil para testar o fluxo.
+Copie `.env.example` para `.env` e preencha os valores. Sem `OPENAI_API_KEY`, a API responde com um laudo fictício, útil para testar o fluxo.
 
 **Docker**
 
@@ -57,20 +57,20 @@ A API fica em `http://localhost:8000` e a documentação interativa em `http://l
 
 | Variável | Função | Se ficar vazia |
 |---|---|---|
-| `MISTRAL_API_KEY` | Acesso ao OCR | Laudo fictício |
-| `API_KEY` | Valor exigido no cabeçalho `X-API-Key` | API sem autenticação |
+| `OPENAI_API_KEY` | Transcrição dos PDFs | Laudo fictício |
+| `OPENAI_MODEL` | Modelo usado na transcrição | Informe um modelo; o padrão é `gpt-6.2-sol` |
 | `CRYPTO_KEY` | Chave Fernet da resposta | Chave temporária, e o cliente não decifra a resposta |
 | `ANONYMIZATION_SALT` | Segredo dos pseudônimos | Pseudônimos previsíveis |
 | `AIKIDO_API_KEY` | Varredura da imagem Docker | Etapa ignorada |
 
-Para as demais variáveis, mantenha os valores do `.env.example`. A aplicação avisa na inicialização quando falta uma das quatro primeiras.
+Para as demais variáveis, mantenha os valores do `.env.example`. A aplicação avisa na inicialização quando falta `OPENAI_API_KEY`, `CRYPTO_KEY` ou `ANONYMIZATION_SALT`.
 
 Para gerar os segredos:
 
 ```bash
 # CRYPTO_KEY
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-# API_KEY e ANONYMIZATION_SALT (um valor para cada)
+# ANONYMIZATION_SALT
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
@@ -81,7 +81,7 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 Recebe o PDF no campo `file`. O parâmetro opcional `user_id` identifica o operador na auditoria.
 
 ```bash
-curl -H "X-API-Key: $API_KEY" -F "file=@laudo.pdf" \
+curl -F "file=@laudo.pdf" \
   "http://localhost:8000/extract?user_id=ana" -o resposta.json
 ```
 
@@ -122,12 +122,12 @@ python -m scripts.quality_check     # todas as verificações; Black e Ruff alte
 python scripts/debug_server.py      # servidor com depurador na porta 5678
 ```
 
-Os testes usam uma pasta temporária e não chamam a Mistral.
+Os testes usam uma pasta temporária e não chamam a OpenAI.
 
 | Caminho | Conteúdo |
 |---|---|
-| `app/main.py` | Rotas, autenticação e retenção |
-| `app/extractor.py` | Chamada ao OCR |
+| `app/main.py` | Rotas e retenção |
+| `app/extractor.py` | Transcrição pela OpenAI |
 | `app/privacy.py` | Detecção e tratamento de dados pessoais |
 | `app/crypto.py` | Cifragem Fernet |
 | `app/monitor.py` | Auditoria e indicadores |
@@ -137,7 +137,10 @@ Os testes usam uma pasta temporária e não chamam a Mistral.
 
 ## Limitações conhecidas
 
-- **Dados enviados a terceiros:** o PDF completo segue para a Mistral antes da pseudonimização.
+- **Acesso aberto:** a API não tem autenticação. Quem alcançar a porta 8000 pode usá-la e consumir os créditos da OpenAI. Mantenha-a em rede restrita.
+- **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
+- **Transcrição por modelo generalista:** pode haver erros ou omissões. Confira nomes, valores e unidades com o PDF original.
+- **Tamanho:** a OpenAI aceita arquivos de até 50 MB.
 - **Detecção por padrões:** nomes sem rótulo, endereços, RG e datas de nascimento permanecem no texto. Revise o resultado antes de compartilhá-lo.
 - **Texto original:** fica sem cifragem em `data/raw` até o fim da retenção e também integra a resposta cifrada.
 - **Retenção:** a limpeza ocorre a cada chamada bem-sucedida de `/extract`, sem agendamento próprio.

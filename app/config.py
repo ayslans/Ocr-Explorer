@@ -8,11 +8,8 @@ load_dotenv()
 
 
 class Config:
-    MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
-    MISTRAL_MODEL = os.getenv("MISTRAL_MODEL", "mistral-ocr-latest")
-
-    # Clients must send this value in the X-API-Key header; blank disables authentication
-    API_KEY = os.getenv("API_KEY", "")
+    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+    OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.2-sol")
 
     # LGPD settings
     ANONYMIZATION_SALT = os.getenv("ANONYMIZATION_SALT", "default_salt_needs_change")
@@ -38,16 +35,10 @@ class Config:
     @classmethod
     def validate(cls):
         # Validate critical configs
-        if (
-            not cls.MISTRAL_API_KEY
-            or cls.MISTRAL_API_KEY == "your_mistral_api_key_here"
-        ):
+        # pragma: allowlist nextline secret
+        if not cls.OPENAI_API_KEY or cls.OPENAI_API_KEY == "your_openai_api_key_here":
             print(
-                "[WARNING] MISTRAL_API_KEY is not set or is using the default placeholder!"
-            )
-        if not cls.API_KEY:
-            print(
-                "[WARNING] API_KEY is not set: the API accepts unauthenticated calls!"
+                "[WARNING] OPENAI_API_KEY is not set or is using the default placeholder!"
             )
         if cls.ANONYMIZATION_SALT in (
             "",

@@ -13,7 +13,7 @@ load_dotenv(workspace / ".env")
 def run_aikido_scan():
     api_key = os.getenv("AIKIDO_API_KEY", "")
 
-    if not api_key or api_key == "your_aikido_api_key_here":
+    if not api_key or api_key == "your_aikido_api_key_here":  # pragma: allowlist secret
         print("[WARNING] AIKIDO_API_KEY não foi configurada no arquivo .env.")
         print(
             "Por favor, crie uma chave no painel do Aikido Security (Local Scanner) e configure-a."

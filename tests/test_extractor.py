@@ -1,45 +1,90 @@
 """
-test_extractor.py — Chamada de OCR pelo SDK real da Mistral, com a rede simulada.
+test_extractor.py — Transcrição pelo SDK real da OpenAI, com a rede simulada.
 """
 
 import base64
 import json
 
 import httpx
-from mistralai.client import Mistral
+import pytest
+from openai import AsyncOpenAI
+from pypdf import PdfWriter
 
 from app.config import Config
-from app.extractor import MistralOCRExtractor
+from app.extractor import OpenAIOCRExtractor
 
 
-async def test_pdf_is_sent_as_base64_document(monkeypatch, temp_pdf):
-    sent = {}
+@pytest.fixture
+def two_page_pdf(tmp_path):
+    writer = PdfWriter()
+    for _ in range(2):
+        writer.add_blank_page(width=200, height=200)
+    writer.write(tmp_path / "laudo.pdf")
+    return tmp_path / "laudo.pdf"
+
+
+@pytest.fixture
+def fake_openai(monkeypatch):
+    """Devolve (requisição enviada, resposta simulada), ambas editáveis pelo teste."""
+    sent: dict = {}
+    reply = {"status": "completed", "text": "texto do laudo"}
 
     def fake_api(request: httpx.Request) -> httpx.Response:
-        sent.update(json.loads(request.content))
-        page = {
-            "index": 0,
-            "markdown": "texto do laudo",
-            "images": [],
-            "dimensions": None,
+        sent.update(json.loads(request.content), path=request.url.path)
+        content = [{"type": "output_text", "text": reply["text"], "annotations": []}]
+        message = {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "status": reply["status"],
+            "content": content,
         }
         return httpx.Response(
             200,
-            json={"pages": [page], "model": "m", "usage_info": {"pages_processed": 1}},
+            json={
+                "id": "resp_1",
+                "object": "response",
+                "status": reply["status"],
+                "output": [message],
+            },
         )
 
-    def mistral_without_network(api_key: str) -> Mistral:
+    def client_without_network(api_key: str) -> AsyncOpenAI:
         transport = httpx.MockTransport(fake_api)
-        return Mistral(
-            api_key=api_key, async_client=httpx.AsyncClient(transport=transport)
+        return AsyncOpenAI(
+            api_key=api_key, http_client=httpx.AsyncClient(transport=transport)
         )
 
-    monkeypatch.setattr(Config, "MISTRAL_API_KEY", "chave")
-    monkeypatch.setattr("app.extractor.Mistral", mistral_without_network)
+    monkeypatch.setattr(Config, "OPENAI_API_KEY", "chave")
+    monkeypatch.setattr("app.extractor.AsyncOpenAI", client_without_network)
+    return sent, reply
 
-    text = await MistralOCRExtractor().extract_text_from_pdf(temp_pdf)
+
+async def test_pdf_is_transcribed(fake_openai, two_page_pdf, monkeypatch):
+    sent, _ = fake_openai
+    pages = []
+    monkeypatch.setattr(
+        "app.extractor.ISOMetricsTracker.record_success",
+        lambda **metrics: pages.append(metrics["pages"]),
+    )
+
+    text = await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
 
     assert text == "texto do laudo"
-    prefix, content = sent["document"]["document_url"].split(",")
+    assert pages == [2]
+    assert sent["path"].endswith("/responses")
+    assert sent["store"] is False
+    prefix, content = sent["input"][0]["content"][0]["file_data"].split(",")
     assert prefix == "data:application/pdf;base64"
-    assert base64.b64decode(content) == temp_pdf.read_bytes()
+    assert base64.b64decode(content) == two_page_pdf.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "reply_change", [{"status": "incomplete"}, {"text": ""}], ids=["truncado", "vazio"]
+)
+async def test_partial_transcription_is_rejected(
+    fake_openai, two_page_pdf, reply_change
+):
+    fake_openai[1].update(reply_change)
+    with pytest.raises(RuntimeError, match="incompleta"):
+        await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)

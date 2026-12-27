@@ -2,35 +2,22 @@ import asyncio
 import gc
 import json
 import os
-import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.security import APIKeyHeader
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 
 from app.config import Config
 from app.crypto import CryptoEngine
-from app.extractor import MistralOCRExtractor
+from app.extractor import OpenAIOCRExtractor
 from app.monitor import log_audit_event
 from scripts.credential_scan import find_exe, scan_all_credentials
 
-
-def require_api_key(
-    api_key: str | None = Depends(APIKeyHeader(name="X-API-Key", auto_error=False)),
-):
-    if Config.API_KEY and not secrets.compare_digest(
-        (api_key or "").encode(), Config.API_KEY.encode()
-    ):
-        raise HTTPException(status_code=401, detail="Chave de API ausente ou inválida.")
-
-
 app = FastAPI(
-    title="Mistral OCR Extractor API (LGPD & ISO 27004/2016)",
+    title="OpenAI OCR Extractor API (LGPD & ISO 27004/2016)",
     description="API com suporte a LGPD, auditoria e telemetria de segurança.",
     version="1.0.0",
-    dependencies=[Depends(require_api_key)],
 )
 
 
@@ -88,6 +75,7 @@ async def health_security_and_quality_check() -> dict[str, Any]:
     # 1. Aikido Security Scan Check
     aikido_api_key = os.getenv("AIKIDO_API_KEY", "")
     aikido_status = {}
+    # pragma: allowlist nextline secret
     if not aikido_api_key or aikido_api_key == "your_aikido_api_key_here":
         aikido_status = {
             "status": "SKIPPED",
@@ -256,7 +244,7 @@ async def extract_and_sanitize_pdf(
     ),
 ) -> dict[str, Any]:
     """
-    Realiza a extração OCR assíncrona usando Mistral e aplica a pseudonimização LGPD.
+    Realiza a extração OCR assíncrona usando a OpenAI e aplica a pseudonimização LGPD.
     Mede a latência e atualiza os indicadores para fins da ISO 27004/2016.
     """
     # Drop any client-sent folder; PureWindowsPath splits on both "/" and "\\"
@@ -291,7 +279,7 @@ async def extract_and_sanitize_pdf(
         )
 
     try:
-        extractor = MistralOCRExtractor()
+        extractor = OpenAIOCRExtractor()
         raw_text, sanitized_text, replaced_pii = await extractor.extract_and_sanitize(
             pdf_path=pdf_path, user_id=user_id
         )
