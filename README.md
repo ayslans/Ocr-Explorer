@@ -8,7 +8,7 @@ O projeto foi desenhado com a LGPD e a ISO/IEC 27004:2016 como referências: pse
 
 ```mermaid
 flowchart LR
-    A[PDF em POST /extract] --> B[Validação]
+    A[PDF em POST /extract] --> B[Autenticação JWT e validação]
     B --> C[Transcrição pela OpenAI]
     C --> D[Pseudonimização]
     D --> E[Textos em data/]
@@ -16,7 +16,7 @@ flowchart LR
     F --> G[Resposta cifrada com Fernet]
 ```
 
-1. A API confere a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
+1. A API confere o token JWT, a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
 2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown. Transcrições vazias ou interrompidas são recusadas.
 3. Os dados pessoais são tratados conforme a tabela abaixo.
 4. O texto original vai para `data/raw` e o tratado para `data/sanitized`. O PDF é apagado.
@@ -32,7 +32,7 @@ flowchart LR
 
 ## Como rodar
 
-Copie `.env.example` para `.env` e preencha os valores. Sem `OPENAI_API_KEY`, a API responde com um laudo fictício, útil para testar o fluxo.
+Copie `.env.example` para `.env` e preencha os valores. `JWT_SECRET` é obrigatório: sem ele, a API não inicia. Sem `OPENAI_API_KEY`, a API responde com um laudo fictício, útil para testar o fluxo.
 
 **Docker**
 
@@ -57,6 +57,7 @@ A API fica em `http://localhost:8000` e a documentação interativa em `http://l
 
 | Variável | Função | Se ficar vazia |
 |---|---|---|
+| `JWT_SECRET` | Assina os tokens de acesso (mínimo de 32 caracteres) | A API não inicia |
 | `OPENAI_API_KEY` | Transcrição dos PDFs | Laudo fictício |
 | `OPENAI_MODEL` | Modelo usado na transcrição | Informe um modelo; o padrão é `gpt-6.2-sol` |
 | `CRYPTO_KEY` | Chave Fernet da resposta | Chave temporária, e o cliente não decifra a resposta |
@@ -70,19 +71,32 @@ Para gerar os segredos:
 ```bash
 # CRYPTO_KEY
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-# ANONYMIZATION_SALT
+# JWT_SECRET e ANONYMIZATION_SALT (um valor para cada)
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
+
+## Autenticação
+
+Todas as rotas exigem um token JWT no cabeçalho `Authorization: Bearer`. Emita um token por operador, no computador que tem o `.env`:
+
+```bash
+python scripts/create_token.py ana               # válido por 8 horas
+python scripts/create_token.py ana --hours 720   # válido por 30 dias
+```
+
+No Docker: `docker compose exec ocr_extractor python scripts/create_token.py ana`.
+
+O nome informado identifica o operador na auditoria. Tokens ausentes, inválidos ou expirados recebem `401`. Guarde o `JWT_SECRET` apenas no servidor e entregue aos clientes somente o token.
 
 ## Endpoints
 
 ### `POST /extract`
 
-Recebe o PDF no campo `file`. O parâmetro opcional `user_id` identifica o operador na auditoria.
+Recebe o PDF no campo `file`.
 
 ```bash
-curl -F "file=@laudo.pdf" \
-  "http://localhost:8000/extract?user_id=ana" -o resposta.json
+curl -H "Authorization: Bearer $TOKEN" -F "file=@laudo.pdf" \
+  http://localhost:8000/extract -o resposta.json
 ```
 
 ```json
@@ -127,17 +141,19 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 | Caminho | Conteúdo |
 |---|---|
 | `app/main.py` | Rotas e retenção |
+| `app/auth.py` | Validação do token JWT |
 | `app/extractor.py` | Transcrição pela OpenAI |
 | `app/privacy.py` | Detecção e tratamento de dados pessoais |
 | `app/crypto.py` | Cifragem Fernet |
 | `app/monitor.py` | Auditoria e indicadores |
 | `app/config.py` | Leitura das variáveis de ambiente |
-| `scripts/` | Verificações de qualidade, segurança e depuração |
+| `scripts/` | Emissão de tokens, verificações de qualidade e segurança, depuração |
 | `tests/` | Testes automatizados |
 
 ## Limitações conhecidas
 
-- **Acesso aberto:** a API não tem autenticação. Quem alcançar a porta 8000 pode usá-la e consumir os créditos da OpenAI. Mantenha-a em rede restrita.
+- **Revogação de tokens:** um token vale até expirar. Para invalidar todos de uma vez, troque o `JWT_SECRET`. Prefira validades curtas.
+- **Documentação aberta:** `/docs` e `/openapi.json` descrevem a API sem exigir token.
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
 - **Transcrição por modelo generalista:** pode haver erros ou omissões. Confira nomes, valores e unidades com o PDF original.
 - **Tamanho:** a OpenAI aceita arquivos de até 50 MB.
@@ -145,6 +161,5 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 - **Texto original:** fica sem cifragem em `data/raw` até o fim da retenção e também integra a resposta cifrada.
 - **Retenção:** a limpeza ocorre a cada chamada bem-sucedida de `/extract`, sem agendamento próprio.
 - **Arquivos com o mesmo nome:** o envio mais recente substitui os textos do anterior. Evite envios simultâneos com nomes iguais.
-- **Identificação do operador:** `user_id` é informado pelo cliente, sem verificação.
 - **Indicadores:** `total_files_processed` conta cada extração duas vezes, o que também reduz a latência média pela metade.
 - **Transporte:** a API não oferece HTTPS. Em produção, use um proxy com TLS.

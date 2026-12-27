@@ -11,6 +11,9 @@ class Config:
     OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
     OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.2-sol")
 
+    # Signs and verifies the JWTs required on every route
+    JWT_SECRET = os.getenv("JWT_SECRET", "")
+
     # LGPD settings
     ANONYMIZATION_SALT = os.getenv("ANONYMIZATION_SALT", "default_salt_needs_change")
     DATA_RETENTION_DAYS = int(os.getenv("DATA_RETENTION_DAYS", "30"))
@@ -35,6 +38,8 @@ class Config:
     @classmethod
     def validate(cls):
         # Validate critical configs
+        if len(cls.JWT_SECRET) < 32:
+            raise RuntimeError("JWT_SECRET must be set with at least 32 characters")
         # pragma: allowlist nextline secret
         if not cls.OPENAI_API_KEY or cls.OPENAI_API_KEY == "your_openai_api_key_here":
             print(

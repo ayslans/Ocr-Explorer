@@ -6,12 +6,17 @@ Valida:
   - POST /extract rejeita arquivos não-PDF
   - POST /extract processa PDF e retorna payload criptografado
   - Payload criptografado é decifrável com a chave correta
+  - Todas as rotas exigem um token JWT válido
 """
 
 import json
 import os
+import subprocess
+import sys
 import time
+from pathlib import Path
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 
@@ -22,8 +27,15 @@ from app.main import app, enforce_lgpd_retention
 
 @pytest.fixture
 def client():
-    """TestClient síncrono do FastAPI para testes de rotas."""
-    return TestClient(app)
+    """TestClient síncrono do FastAPI, autenticado como "ana"."""
+    return TestClient(app, headers={"Authorization": f"Bearer {make_token()}"})
+
+
+def make_token(key=None, algorithm="HS256", **claims) -> str:
+    """Token válido por padrão; um claim None é removido."""
+    payload = {"sub": "ana", "exp": time.time() + 60} | claims
+    payload = {k: v for k, v in payload.items() if v is not None}
+    return jwt.encode(payload, key or Config.JWT_SECRET, algorithm)
 
 
 class TestHealthRoute:
@@ -129,6 +141,85 @@ class TestExtractRoute:
         )
         assert response.status_code == 200
         assert response.json()["filename"] == "laudo.pdf"
+
+
+@pytest.mark.security
+class TestJwtAuth:
+    """Autenticação por Authorization: Bearer <JWT>."""
+
+    @pytest.mark.parametrize(
+        "make_header",
+        [
+            lambda: None,
+            lambda: "Bearer nao-e-jwt",
+            lambda: f"Basic {make_token()}",
+            lambda: f"Bearer {make_token(key='x' * 32)}",
+            lambda: f"Bearer {make_token(algorithm='HS512')}",
+            lambda: f"Bearer {jwt.encode({'sub': 'ana', 'exp': time.time() + 60}, None, 'none')}",
+            lambda: f"Bearer {make_token(exp=time.time() - 1)}",
+            lambda: f"Bearer {make_token(exp=None)}",
+            lambda: f"Bearer {make_token(sub=None)}",
+        ],
+        ids=[
+            "ausente",
+            "malformado",
+            "esquema",
+            "assinatura",
+            "algoritmo",
+            "sem-assinatura",
+            "expirado",
+            "sem-exp",
+            "sem-sub",
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("method", "path"), [("GET", "/quality"), ("POST", "/extract")]
+    )
+    def test_invalid_token_is_rejected(self, make_header, method, path):
+        header = make_header()
+        response = TestClient(app).request(
+            method,
+            path,
+            headers={"Authorization": header} if header else {},
+            files={"file": ("a.pdf", b"%PDF-1.4")} if method == "POST" else None,
+        )
+        assert response.status_code == 401
+        assert response.headers["WWW-Authenticate"] == "Bearer"
+
+    def test_operator_comes_from_token(self, client: TestClient, temp_pdf, monkeypatch):
+        operators = set()
+        monkeypatch.setattr(
+            "app.main.log_audit_event",
+            lambda user_id, **event: operators.add(user_id),
+        )
+        response = client.post(
+            "/extract?user_id=outra-pessoa",
+            files={"file": ("medical.pdf", temp_pdf.read_bytes())},
+        )
+        assert response.status_code == 200
+        assert operators == {"ana"}
+
+    def test_script_token_is_accepted(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "create_token.py"
+        token = subprocess.run(
+            [sys.executable, str(script), "ana"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        # 400 = passou pela autenticação e parou na validação do PDF
+        response = TestClient(app).post(
+            "/extract",
+            files={"file": ("a.txt", b"x")},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 400
+
+    @pytest.mark.parametrize("secret", ["", "curto"])
+    def test_weak_secret_blocks_startup(self, monkeypatch, secret):
+        monkeypatch.setattr(Config, "JWT_SECRET", secret)
+        with pytest.raises(RuntimeError, match="JWT_SECRET"):
+            Config.validate()
 
 
 def test_retention_covers_raw_and_sanitized(tmp_path, monkeypatch):

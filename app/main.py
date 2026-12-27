@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 
+from app.auth import require_jwt
 from app.config import Config
 from app.crypto import CryptoEngine
 from app.extractor import OpenAIOCRExtractor
@@ -18,6 +19,7 @@ app = FastAPI(
     title="OpenAI OCR Extractor API (LGPD & ISO 27004/2016)",
     description="API com suporte a LGPD, auditoria e telemetria de segurança.",
     version="1.0.0",
+    dependencies=[Depends(require_jwt)],
 )
 
 
@@ -239,9 +241,7 @@ def _delete_expired_files(directory: Path, retention_limit: datetime, user_id: s
 @app.post("/extract")
 async def extract_and_sanitize_pdf(
     file: UploadFile = File(...),  # noqa: B008
-    user_id: str = Query(
-        "doctor_user", description="Identificador do operador para auditoria LGPD"
-    ),
+    user_id: str = Depends(require_jwt),
 ) -> dict[str, Any]:
     """
     Realiza a extração OCR assíncrona usando a OpenAI e aplica a pseudonimização LGPD.

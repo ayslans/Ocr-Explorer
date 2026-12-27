@@ -30,10 +30,11 @@ O sistema acompanha métricas cruciais (`app/monitor.py`):
   - **Análise de Vulnerabilidade no Contêiner** (via ferramenta de imagem Aikido Security Local Scanner).
   - **Linter e Formatação** (Black, Ruff, Vulture para dead code).
   - **Debug e Tipagem** (Pytest + Mypy).
-- `POST /extract`: Endpoint principal. Recebe um _UploadFile_ (.pdf) e o identificador do operador (`user_id`). Ele processa a OCR, limpa e pseudonimiza as informações pessoais, escreve os arquivos de log e texto e retorna o texto criptografado.
+- `POST /extract`: Endpoint principal. Recebe um _UploadFile_ (.pdf) e identifica o operador pelo token JWT. Ele processa a OCR, limpa e pseudonimiza as informações pessoais, escreve os arquivos de log e texto e retorna o texto criptografado.
 
 ## 4. Estrutura de Diretórios e Arquivos Relevantes
 - `app/main.py`: Orquestrador principal da API FastAPI. Contém as regras de rotas.
+- `app/auth.py`: Validação do token JWT exigido em todas as rotas.
 - `app/extractor.py`: Classe `OpenAIOCRExtractor` responsável por envolver as chamadas da biblioteca do SDK da OpenAI, tratando dados e mockups de ambiente.
 - `app/privacy.py`: Ferramentas baseadas em Regex e Hashes SHA-256 para filtrar o texto bruto.
 - `app/config.py`: Ponto único de validação de dependências e mapeamento do arquivo `.env` para uso nas outras classes.

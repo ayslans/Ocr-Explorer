@@ -5,6 +5,7 @@ objetos reutilizáveis (FastAPI TestClient, chaves crypto, etc.).
 """
 
 import os
+import secrets
 import sys
 import tempfile
 from pathlib import Path
@@ -25,6 +26,7 @@ os.environ["AUDIT_LOG_PATH"] = "logs/audit_test.log"
 os.environ["ISO_METRICS_PATH"] = "logs/iso_metrics_test.json"
 os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="ocr_tests_")
 os.environ["CRYPTO_KEY"] = ""
+os.environ["JWT_SECRET"] = secrets.token_hex(32)
 os.environ["AIKIDO_API_KEY"] = "test_aikido_key"  # pragma: allowlist secret
 
 
