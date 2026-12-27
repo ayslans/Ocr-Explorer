@@ -255,7 +255,7 @@ A varredura do Aikido usa o comando `docker`, ausente dentro do contêiner. Ness
 
 ## Próximos passos
 
-- [ ] Validar a transcrição e a proteção de dados com chamadas reais à OpenAI
+- [ ] Validar a transcrição e a proteção de dados com laudos variados, inclusive manuscritos e de baixa qualidade
 - [ ] Testar `start_app.ps1` com Docker no Windows
 
 Consulte as [issues abertas](https://github.com/ayslans/Ocr-Explorer/issues) para outras propostas e problemas conhecidos.

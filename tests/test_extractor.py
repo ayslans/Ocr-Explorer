@@ -31,6 +31,8 @@ def fake_openai(monkeypatch):
 
     def fake_api(request: httpx.Request) -> httpx.Response:
         sent.update(json.loads(request.content), path=request.url.path)
+        if "error" in reply:
+            return httpx.Response(401, json={"error": reply["error"]})
         body = json.dumps(
             {
                 "markdown": reply["text"],
@@ -184,3 +186,17 @@ async def test_unreadable_text_layer_does_not_block_transcription(
     result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
     assert result.raw_text == "texto do laudo"
     assert result.unverified_numbers is None
+
+
+async def test_openai_error_does_not_expose_the_key(fake_openai, two_page_pdf, caplog):
+    fake_openai[1]["error"] = {
+        "message": "Incorrect API key provided: chave-mascarada",
+        "code": "invalid_api_key",
+    }
+    with (
+        caplog.at_level("INFO", logger="audit_logger"),
+        pytest.raises(RuntimeError, match="401, invalid_api_key") as error,
+    ):
+        await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
+    assert "chave-mascarada" not in str(error.value) + caplog.text
+    assert "invalid_api_key" in caplog.text
