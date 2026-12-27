@@ -89,7 +89,15 @@ python scripts/create_token.py ana --hours 720   # válido por 30 dias
 
 No Docker: `docker compose exec ocr_extractor python scripts/create_token.py ana`.
 
-O nome informado identifica o operador na auditoria. Tokens ausentes, inválidos ou expirados recebem `401`. Guarde o `JWT_SECRET` apenas no servidor e entregue aos clientes somente o token.
+O nome informado identifica o operador na auditoria. Tokens ausentes, inválidos, expirados ou revogados recebem `401`.
+
+O comando também exibe o identificador do token. Guarde-o para revogar o acesso antes do prazo, com efeito imediato:
+
+```bash
+python scripts/revoke_token.py <identificador>
+```
+
+Sem o identificador, troque o `JWT_SECRET`, o que invalida todos os tokens. Guarde o `JWT_SECRET` apenas no servidor e entregue aos clientes somente o token.
 
 ## Endpoints
 
@@ -162,12 +170,11 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 | `app/crypto.py` | Cifragem Fernet |
 | `app/monitor.py` | Auditoria e indicadores |
 | `app/config.py` | Leitura das variáveis de ambiente |
-| `scripts/` | Emissão de tokens, verificações de qualidade e segurança, depuração |
+| `scripts/` | Emissão e revogação de tokens, verificações de qualidade e segurança, depuração |
 | `tests/` | Testes automatizados |
 
 ## Limitações conhecidas
 
-- **Revogação de tokens:** um token vale até expirar. Para invalidar todos de uma vez, troque o `JWT_SECRET`. Prefira validades curtas.
 - **Documentação aberta:** `/docs` e `/openapi.json` descrevem a API sem exigir token.
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
 - **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original.

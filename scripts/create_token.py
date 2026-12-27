@@ -8,8 +8,10 @@ Uso:
 
 import argparse
 import os
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
 
 import jwt
 from dotenv import load_dotenv
@@ -27,7 +29,14 @@ def main():
         parser.error("defina JWT_SECRET no .env com pelo menos 32 caracteres")
 
     expires = datetime.now(timezone.utc) + timedelta(hours=args.hours)
-    print(jwt.encode({"sub": args.operator, "exp": expires}, secret, "HS256"))
+    jti = uuid4().hex
+    claims = {"sub": args.operator, "exp": expires, "jti": jti}
+    print(jwt.encode(claims, secret, "HS256"))
+    print(
+        f"Guarde o identificador para revogar: {jti} "
+        f"({args.operator}, até {expires:%d/%m/%Y %H:%M} UTC)",
+        file=sys.stderr,
+    )
 
 
 if __name__ == "__main__":

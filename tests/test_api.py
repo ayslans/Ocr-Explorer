@@ -33,25 +33,26 @@ def client():
 
 def make_token(key=None, algorithm="HS256", **claims) -> str:
     """Token válido por padrão; um claim None é removido."""
-    payload = {"sub": "ana", "exp": time.time() + 60} | claims
+    payload = {"sub": "ana", "exp": time.time() + 60, "jti": "valido"} | claims
     payload = {k: v for k, v in payload.items() if v is not None}
     return jwt.encode(payload, key or Config.JWT_SECRET, algorithm)
 
 
+@pytest.fixture(autouse=True)
+def fake_tools(monkeypatch):
+    """Sem isto, /quality roda o pytest, que chama /quality outra vez."""
+
+    async def fake_run(command):
+        return {"status": "SUCCESS", "returncode": 0}
+
+    monkeypatch.setattr("app.main.run_subprocess_tool", fake_run)
+    monkeypatch.setattr(
+        "app.main.scan_all_credentials", lambda _: {"overall_status": "CLEAN"}
+    )
+
+
 class TestHealthRoute:
     """Testes para GET /quality"""
-
-    @pytest.fixture(autouse=True)
-    def fake_tools(self, monkeypatch):
-        """Sem isto, /quality roda o pytest, que chama /quality outra vez."""
-
-        async def fake_run(command):
-            return {"status": "SUCCESS", "returncode": 0}
-
-        monkeypatch.setattr("app.main.run_subprocess_tool", fake_run)
-        monkeypatch.setattr(
-            "app.main.scan_all_credentials", lambda _: {"overall_status": "CLEAN"}
-        )
 
     def test_health_returns_200(self, client: TestClient):
         response = client.get("/quality")
@@ -189,6 +190,7 @@ class TestJwtAuth:
             lambda: f"Bearer {make_token(exp=time.time() - 1)}",
             lambda: f"Bearer {make_token(exp=None)}",
             lambda: f"Bearer {make_token(sub=None)}",
+            lambda: f"Bearer {make_token(jti=None)}",
         ],
         ids=[
             "ausente",
@@ -200,6 +202,7 @@ class TestJwtAuth:
             "expirado",
             "sem-exp",
             "sem-sub",
+            "sem-jti",
         ],
     )
     @pytest.mark.parametrize(
@@ -244,6 +247,35 @@ class TestJwtAuth:
             headers={"Authorization": f"Bearer {token}"},
         )
         assert response.status_code == 400
+
+    def revoke(self, jti, data_dir):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "revoke_token.py"
+        env = os.environ | {"DATA_DIR": str(data_dir)}
+        command = [sys.executable, str(script), jti]
+        return subprocess.run(command, env=env, capture_output=True).returncode
+
+    def test_revoked_token_is_rejected(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
+        # Edited on Windows: CRLF, blank line and no final line break
+        (tmp_path / "revoked_tokens.txt").write_bytes(b"\r\noutro\r\nmais-um")
+        assert self.revoke("abc", tmp_path) == 0
+
+        def status(jti):
+            headers = {"Authorization": f"Bearer {make_token(jti=jti)}"}
+            files = {"file": ("a.txt", b"x")}
+            return (
+                TestClient(app)
+                .post("/extract", files=files, headers=headers)
+                .status_code
+            )
+
+        revoked = [status(jti) for jti in ("abc", "outro", "mais-um")]
+        assert revoked == [401, 401, 401]
+        assert status("valido") == 400
+
+    def test_revoking_a_whole_token_is_refused(self, tmp_path):
+        assert self.revoke(make_token(), tmp_path / "novo") == 2
+        assert self.revoke("abc", tmp_path / "novo") == 0
 
     @pytest.mark.parametrize("secret", ["", "curto"])
     def test_weak_secret_blocks_startup(self, monkeypatch, secret):
