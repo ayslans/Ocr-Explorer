@@ -16,7 +16,7 @@ O módulo `app/privacy.py` garante que dados sensíveis não trafeguem ou sejam 
 - **Controle de Retenção:** Rotinas que limpam dados brutos e arquivos armazenados há mais dias do que o estipulado pela variável `DATA_RETENTION_DAYS`.
 
 ### 2.3. Segurança e Criptografia
-- A resposta final (payload contendo texto bruto, texto higienizado e metadados) é cifrada com **Fernet (AES-128-CBC / HMAC-SHA256)** pelo módulo `app/crypto.py` antes de ser devolvida via API ao cliente (garantindo proteção no trânsito para sistemas overlay).
+- A resposta final (payload com texto higienizado, metadados e, sob pedido, o texto bruto) é cifrada com **Fernet (AES-128-CBC / HMAC-SHA256)** pelo módulo `app/crypto.py` antes de ser devolvida via API ao cliente (garantindo proteção no trânsito para sistemas overlay).
 
 ### 2.4. Monitoramento e Auditoria (ISO 27004/2016)
 O sistema acompanha métricas cruciais (`app/monitor.py`):

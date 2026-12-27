@@ -2,9 +2,12 @@ import asyncio
 import gc
 import json
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 from typing import Any
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 
@@ -15,10 +18,39 @@ from app.extractor import OpenAIOCRExtractor
 from app.monitor import log_audit_event
 from scripts.credential_scan import find_exe, scan_all_credentials
 
+MAX_PDF_BYTES = 50_000_000  # OpenAI file input limit
+RETENTION_INTERVAL_SECONDS = 24 * 60 * 60
+
+
+async def retention_loop() -> None:
+    """Enforces data retention at startup and then once per interval."""
+    while True:
+        try:
+            await asyncio.to_thread(enforce_lgpd_retention)
+        except Exception as e:  # noqa: BLE001
+            log_audit_event(
+                user_id="system",
+                action="LGPD_RETENTION_CHECK",
+                resource=str(Config.DATA_DIR),
+                status="FAILED",
+                details=f"Error: {e!s}",
+            )
+        await asyncio.sleep(RETENTION_INTERVAL_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    task = asyncio.create_task(retention_loop())
+    yield
+    task.cancel()
+
+
 app = FastAPI(
     title="OpenAI OCR Extractor API (LGPD & ISO 27004/2016)",
     description="API com suporte a LGPD, auditoria e telemetria de segurança.",
     version="1.0.0",
+    lifespan=lifespan,
+    openapi_url="/openapi.json" if Config.ENABLE_DOCS else None,
     dependencies=[Depends(require_jwt)],
 )
 
@@ -182,12 +214,12 @@ async def health_security_and_quality_check() -> dict[str, Any]:
 def enforce_lgpd_retention(user_id: str = "system"):
     """
     Enforces LGPD data retention policies:
-    Removes raw and sanitized files that exceed DATA_RETENTION_DAYS.
+    Removes input, raw and sanitized files that exceed DATA_RETENTION_DAYS.
     """
     retention_limit = datetime.now(timezone.utc) - timedelta(
         days=Config.DATA_RETENTION_DAYS
     )
-    for folder in ("raw", "sanitized"):
+    for folder in ("input", "raw", "sanitized"):
         _delete_expired_files(Config.DATA_DIR / folder, retention_limit, user_id)
 
 
@@ -241,6 +273,7 @@ def _delete_expired_files(directory: Path, retention_limit: datetime, user_id: s
 @app.post("/extract")
 async def extract_and_sanitize_pdf(
     file: UploadFile = File(...),  # noqa: B008
+    include_raw: bool = False,
     user_id: str = Depends(require_jwt),
 ) -> dict[str, Any]:
     """
@@ -252,22 +285,25 @@ async def extract_and_sanitize_pdf(
     if not filename:
         raise HTTPException(status_code=400, detail="Arquivo sem nome não é permitido.")
 
-    if not filename.endswith(".pdf"):
+    if not filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=400, detail="Apenas arquivos PDF são permitidos."
         )
 
+    if (file.size or 0) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=413, detail="O PDF excede o limite de 50 MB.")
+
+    # Files are named by id: names may repeat or contain patient data
+    document_id = uuid4().hex
     input_dir = Config.DATA_DIR / "input"
-    raw_output_dir = Config.DATA_DIR / "raw"
     sanitized_output_dir = Config.DATA_DIR / "sanitized"
 
     # Ensure directories exist
     input_dir.mkdir(parents=True, exist_ok=True)
-    raw_output_dir.mkdir(parents=True, exist_ok=True)
     sanitized_output_dir.mkdir(parents=True, exist_ok=True)
 
     # Save incoming PDF temporarily
-    pdf_path = input_dir / filename
+    pdf_path = input_dir / f"{document_id}.pdf"
     try:
         content = await file.read()
         await asyncio.to_thread(_save_binary_file, pdf_path, content)
@@ -280,23 +316,11 @@ async def extract_and_sanitize_pdf(
 
     try:
         extractor = OpenAIOCRExtractor()
-        raw_text, sanitized_text, replaced_pii = await extractor.extract_and_sanitize(
-            pdf_path=pdf_path, user_id=user_id
+        raw_text, sanitized_text, replaced_pii, unverified_numbers = (
+            await extractor.extract_and_sanitize(pdf_path=pdf_path, user_id=user_id)
         )
 
-        # Save files asynchronously
-        raw_file_path = raw_output_dir / f"{pdf_path.stem}_raw.txt"
-        await asyncio.to_thread(_save_file, raw_file_path, raw_text)
-
-        log_audit_event(
-            user_id=user_id,
-            action="WRITE_RAW_DATA",
-            resource=str(raw_file_path),
-            status="SUCCESS",
-            details="Saved raw medical extraction text",
-        )
-
-        sanitized_file_path = sanitized_output_dir / f"{pdf_path.stem}_sanitized.txt"
+        sanitized_file_path = sanitized_output_dir / f"{document_id}.txt"
         await asyncio.to_thread(_save_file, sanitized_file_path, sanitized_text)
 
         log_audit_event(
@@ -320,16 +344,15 @@ async def extract_and_sanitize_pdf(
         except Exception as e:  # noqa: BLE001
             print(f"Failed to delete original PDF: {e}")
 
-        # Perform retention check
-        enforce_lgpd_retention(user_id=user_id)
-
         # Encrypt the payload to protect transit to the overlay .exe application
         payload_data = {
-            "raw_text": raw_text,
             "sanitized_text": sanitized_text,
             "pii_occurrences_pseudonymized": replaced_pii,
+            "unverified_numbers": unverified_numbers,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
+        if include_raw:
+            payload_data["raw_text"] = raw_text
         encrypted_payload = CryptoEngine.encrypt(
             json.dumps(payload_data), Config.CRYPTO_KEY
         )
@@ -343,13 +366,14 @@ async def extract_and_sanitize_pdf(
         log_audit_event(
             user_id=user_id,
             action="SECURE_TRANSIT_ENCRYPTION",
-            resource=filename,
+            resource=document_id,
             status="SUCCESS",
             details="Encrypted extraction payload using Config.CRYPTO_KEY for secure transit to overlay .exe",
         )
 
         return {
             "status": "SUCCESS",
+            "document_id": document_id,
             "filename": filename,
             "encrypted_data": encrypted_payload,
             "encryption_protocol": "Fernet Symmetric Encryption (AES-128-CBC / HMAC-SHA256)",

@@ -10,6 +10,8 @@ Valida:
   - Texto sem PII permanece inalterado
 """
 
+import re
+
 import pytest
 
 from app.privacy import (
@@ -133,3 +135,98 @@ class TestSanitizeExtractedData:
     def test_label_without_name_is_untouched(self):
         text = "Paciente:\nExames: hemograma"
         assert sanitize_extracted_data(text) == (text, 0)
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("CNS: 898 0012 3456 7890", r"CNS: PSEUDO_\w{16}"),
+            ("**RG:** 2001002003004", r"\*\*RG:\*\* PSEUDO_\w{16}"),
+            ("RG nº 1234567-X", r"RG nº PSEUDO_\w{16}"),
+            (
+                "Data de Nascimento: 01/02/1980",
+                r"Data de Nascimento: \[BIRTHDATE_REDACTED\]",
+            ),
+            ("Nascida em 01/02/1980", r"Nascida em \[BIRTHDATE_REDACTED\]"),
+            ("Endereço: Rua A, 10, Centro", r"Endereço: \[ADDRESS_REDACTED\]"),
+            ("CEP 60160-230", r"CEP \[ADDRESS_REDACTED\]"),
+            ("CEP: 60.160-230", r"CEP: \[ADDRESS_REDACTED\]"),
+            ("CEP: 60160230", r"CEP: \[ADDRESS_REDACTED\]"),
+            ("RG: MG-12.345.678", r"RG: PSEUDO_\w{16}"),
+            ("Registro Geral: 12.345.678-9", r"Registro Geral: PSEUDO_\w{16}"),
+            ("Identidade: 12.345.678-9", r"Identidade: PSEUDO_\w{16}"),
+            ("Data nasc.: 01 / 02 / 1980", r"Data nasc\.: \[BIRTHDATE_REDACTED\]"),
+            ("Nasc 1980-02-01", r"Nasc \[BIRTHDATE_REDACTED\]"),
+            (
+                "Nascimento em 1º de janeiro de 1980",
+                r"Nascimento em \[BIRTHDATE_REDACTED\]",
+            ),
+        ],
+    )
+    def test_brazilian_identifiers(self, text, expected):
+        assert re.fullmatch(expected, sanitize_extracted_data(text)[0])
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Data do exame: 10/12/2026",
+            "Hemoglobina: 13,5 g/dL",
+            "Leucócitos 7.200 /mm3 (4.000-11.000)",
+            "CRM: 12345-SP",
+        ],
+    )
+    def test_clinical_data_is_kept(self, text):
+        assert sanitize_extracted_data(text) == (text, 0)
+
+    def test_unlabelled_names_and_addresses(self):
+        text = "JOÃO DA SILVA mora na Rua A,\n10. João da Silva, Joãozinho."
+        sanitized, _ = sanitize_extracted_data(text, ["João da Silva"], ["Rua A, 10"])
+        pseudonym = generate_pseudonym("João da Silva")
+        assert sanitized == (
+            f"{pseudonym} mora na [ADDRESS_REDACTED]. {pseudonym}, Joãozinho."
+        )
+
+    def test_address_containing_name_and_cep_is_fully_redacted(self):
+        text = "Endereço: Rua Ana Lima, 5, CEP 60160-230"
+        result = sanitize_extracted_data(
+            text, ["Ana Lima"], ["Rua Ana Lima, 5, CEP 60160-230"]
+        )
+        assert result == ("Endereço: [ADDRESS_REDACTED]", 1)
+
+    @pytest.mark.parametrize("addresses", [[], ["Rua X, 10"]])
+    @pytest.mark.parametrize(
+        "results",
+        [
+            "  Glicose: 99 mg/dL  Data do exame: 12/03/2026",
+            " Colesterol total: 200 mg/dL",
+            " **HDL:** 45 mg/dL",
+        ],
+    )
+    def test_results_on_the_address_line_are_kept(self, addresses, results):
+        text = f"Endereço: Rua X, 10{results}"
+        sanitized, _ = sanitize_extracted_data(text, addresses=addresses)
+        assert sanitized == f"Endereço: [ADDRESS_REDACTED]{results}"
+
+    def test_address_parts_with_labels_are_redacted(self):
+        text = "Endereço: Rua X, nº: 10 Bairro: Centro Cidade: Sobral Hb: 13,5"
+        sanitized, _ = sanitize_extracted_data(text)
+        assert sanitized == "Endereço: [ADDRESS_REDACTED] Hb: 13,5"
+
+    def test_model_ids_and_birth_dates_are_protected_in_tables(self):
+        sanitized, count = sanitize_extracted_data(
+            "| 12.345.678-9 | 01/02/1980 | 7.200 | 1980 |",
+            id_numbers=["12.345.678-9", "7.200"],
+            birth_dates=["01/02/1980", "1980"],
+        )
+        pseudonym = generate_pseudonym("12.345.678-9")
+        assert sanitized == f"| {pseudonym} | [BIRTHDATE_REDACTED] | 7.200 | 1980 |"
+        assert count == 2
+
+    def test_title_is_not_pseudonymized_twice(self):
+        sanitized, _ = sanitize_extracted_data(
+            "Médico: Dr. Carlos Lima", ["Carlos Lima"]
+        )
+        assert sanitized == f"Médico: Dr. {generate_pseudonym('Carlos Lima')}"
+
+    def test_short_names_from_model_are_ignored(self):
+        text = "Vitamina B e D"
+        assert sanitize_extracted_data(text, ["B", ""]) == (text, 0)

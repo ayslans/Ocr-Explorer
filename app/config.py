@@ -14,6 +14,9 @@ class Config:
     # Signs and verifies the JWTs required on every route
     JWT_SECRET = os.getenv("JWT_SECRET", "")
 
+    # Interactive docs describe the API without a token, so they are opt-in
+    ENABLE_DOCS = os.getenv("ENABLE_DOCS", "").lower() == "true"
+
     # LGPD settings
     ANONYMIZATION_SALT = os.getenv("ANONYMIZATION_SALT", "default_salt_needs_change")
     DATA_RETENTION_DAYS = int(os.getenv("DATA_RETENTION_DAYS", "30"))
