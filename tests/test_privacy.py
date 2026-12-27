@@ -1,0 +1,110 @@
+"""
+test_privacy.py — Testes unitários para app/privacy.py.
+
+Valida:
+  - Detecção e pseudonimização de CPFs
+  - Redação de e-mails e telefones
+  - Pseudonimização de nomes de pacientes/médicos
+  - Determinismo da pseudonimização (mesmo input → mesmo hash)
+  - Contagem correta de substituições
+  - Texto sem PII permanece inalterado
+"""
+
+
+from app.privacy import (
+    CPF_PATTERN,
+    EMAIL_PATTERN,
+    PATIENT_NAME_PATTERN,
+    PHONE_PATTERN,
+    generate_pseudonym,
+    sanitize_extracted_data,
+)
+
+
+class TestRegexPatterns:
+    """Testes dos padrões regex de detecção de PII."""
+
+    def test_cpf_with_dots_and_dash(self):
+        assert CPF_PATTERN.search("123.456.789-00") is not None
+
+    def test_cpf_without_formatting(self):
+        assert CPF_PATTERN.search("12345678900") is not None
+
+    def test_email_standard(self):
+        assert EMAIL_PATTERN.search("paciente@hospital.com.br") is not None
+
+    def test_phone_with_parens_and_dash(self):
+        assert PHONE_PATTERN.search("(11) 98765-4321") is not None
+
+    def test_phone_without_formatting(self):
+        assert PHONE_PATTERN.search("11987654321") is not None
+
+    def test_patient_name_pattern(self):
+        text = "Paciente: João da Silva"
+        match = PATIENT_NAME_PATTERN.search(text)
+        assert match is not None
+        assert match.group(1).strip() == "João da Silva"
+
+    def test_doctor_name_pattern(self):
+        text = "Médico: Dr. Carlos Ferreira"
+        match = PATIENT_NAME_PATTERN.search(text)
+        assert match is not None
+
+
+class TestPseudonymGeneration:
+    """Testes da função de pseudonimização."""
+
+    def test_deterministic_same_input(self):
+        p1 = generate_pseudonym("João da Silva")
+        p2 = generate_pseudonym("João da Silva")
+        assert p1 == p2, "Pseudônimos devem ser determinísticos"
+
+    def test_different_inputs_different_pseudonyms(self):
+        p1 = generate_pseudonym("João da Silva")
+        p2 = generate_pseudonym("Maria Souza")
+        assert p1 != p2
+
+    def test_pseudonym_format(self):
+        p = generate_pseudonym("12345678900")
+        assert p.startswith("PSEUDO_")
+        assert len(p) == 7 + 16  # "PSEUDO_" + 16 hex chars
+
+    def test_pseudonym_uppercase_hex(self):
+        p = generate_pseudonym("test_value")
+        hex_part = p.replace("PSEUDO_", "")
+        assert hex_part == hex_part.upper()
+
+
+class TestSanitizeExtractedData:
+    """Testes de integração da sanitização completa."""
+
+    def test_cpf_is_pseudonymized(self, sample_medical_text: str):
+        sanitized, count = sanitize_extracted_data(sample_medical_text)
+        assert "123.456.789-00" not in sanitized
+        assert "PSEUDO_" in sanitized
+        assert count > 0
+
+    def test_email_is_redacted(self, sample_medical_text: str):
+        sanitized, _ = sanitize_extracted_data(sample_medical_text)
+        assert "joao.silva@email.com" not in sanitized
+        assert "[EMAIL_REDACTED]" in sanitized
+
+    def test_phone_is_redacted(self, sample_medical_text: str):
+        sanitized, _ = sanitize_extracted_data(sample_medical_text)
+        assert "(11) 98765-4321" not in sanitized
+        assert "[TELEPHONE_REDACTED]" in sanitized
+
+    def test_patient_name_is_pseudonymized(self, sample_medical_text: str):
+        sanitized, _ = sanitize_extracted_data(sample_medical_text)
+        assert "João da Silva" not in sanitized
+
+    def test_clean_text_unchanged(self):
+        clean = "Exame de sangue: hemoglobina dentro dos valores normais."
+        sanitized, count = sanitize_extracted_data(clean)
+        assert sanitized == clean
+        assert count == 0
+
+    def test_replacement_count_accuracy(self, sample_medical_text: str):
+        _, count = sanitize_extracted_data(sample_medical_text)
+        # Pelo menos: 1 CPF + 1 email + 1 telefone + nomes = mínimo 4
+        assert count >= 4, f"Esperado >= 4 substituições, obteve {count}"
