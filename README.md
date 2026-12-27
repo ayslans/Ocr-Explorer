@@ -43,6 +43,14 @@ Copie `.env.example` para `.env` e preencha os valores. `JWT_SECRET` é obrigat�
 docker compose up -d --build
 ```
 
+A API fica em `https://localhost`, atrás do Caddy, e a porta 8000 não é publicada. O certificado local é emitido pelo próprio Caddy, e o cliente precisa confiar nele. Para exportá-lo:
+
+```bash
+docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.crt
+```
+
+Para uso em rede, defina `API_DOMAIN` com um domínio público. Com as portas 80 e 443 acessíveis pela internet, o Caddy obtém e renova um certificado válido, sem essa etapa.
+
 **Python 3.11 ou superior**
 
 ```bash
@@ -54,7 +62,7 @@ uvicorn app.main:app --port 8000
 
 No Windows, `start_app.ps1` tenta o Docker e, se ele não estiver disponível, usa o Python.
 
-A API fica em `http://localhost:8000`. Para abrir a documentação interativa em `/docs`, defina `ENABLE_DOCS=true`.
+Nesse modo, a API fica em `http://localhost:8000`, sem HTTPS. Para abrir a documentação interativa em `/docs`, defina `ENABLE_DOCS=true`.
 
 ## Configuração
 
@@ -107,8 +115,8 @@ Sem o identificador, troque o `JWT_SECRET`, o que invalida todos os tokens. Guar
 Recebe o PDF no campo `file`, com até 50 MB. Arquivos maiores recebem `413`.
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" -F "file=@laudo.pdf" \
-  http://localhost:8000/extract -o resposta.json
+curl --cacert caddy-root.crt -H "Authorization: Bearer $TOKEN" \
+  -F "file=@laudo.pdf" https://localhost/extract -o resposta.json
 ```
 
 ```json
@@ -180,4 +188,4 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 - **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original.
 - **Detecção de dados pessoais:** nomes e endereços sem rótulo dependem de o modelo reconhecê-los, e RG e datas de nascimento sem rótulo permanecem no texto. Revise o resultado antes de compartilhá-lo.
 - **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
-- **Transporte:** a API não oferece HTTPS. Em produção, use um proxy com TLS.
+- **Transporte:** a execução direta em Python não oferece HTTPS. Use-a somente na própria máquina.

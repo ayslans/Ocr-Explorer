@@ -1,0 +1,6 @@
+{$API_DOMAIN:localhost} {
+	request_body {
+		max_size 51MB
+	}
+	reverse_proxy ocr_extractor:8000
+}

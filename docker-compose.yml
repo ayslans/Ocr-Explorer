@@ -12,7 +12,27 @@ services:
       - ./logs:/app/logs
       # Mount point for data input, raw and sanitized extractions
       - ./data:/app/data
+    expose:
+      - "8000"  # reachable only through caddy
     ports:
-      - "8000:8000"
-      - "5678:5678"  # debugpy remote attach
+      - "127.0.0.1:5678:5678"  # debugpy remote attach
     restart: "unless-stopped"
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data  # certificates
+      - caddy_config:/config
+    depends_on:
+      - ocr_extractor
+    restart: "unless-stopped"
+
+volumes:
+  caddy_data:
+  caddy_config:

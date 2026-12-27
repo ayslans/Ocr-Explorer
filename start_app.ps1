@@ -12,7 +12,7 @@ if ($dockerExists) {
     if ($LASTEXITCODE -eq 0) {
         Write-Host "=======================================================" -ForegroundColor Green
         Write-Host " Aplicação iniciada via Docker! " -ForegroundColor Green
-        Write-Host " Endereço: http://localhost:8000" -ForegroundColor Green
+        Write-Host " Endereço: https://localhost" -ForegroundColor Green
         Write-Host "=======================================================" -ForegroundColor Green
         exit 0
     } else {
@@ -82,4 +82,4 @@ Write-Host " Endereço: http://localhost:8000" -ForegroundColor Green
 Write-Host " Para parar o servidor, pressione CTRL+C." -ForegroundColor Green
 Write-Host "=======================================================" -ForegroundColor Green
 
-& .\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --reload
+& .\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload
