@@ -19,8 +19,8 @@ flowchart LR
 1. A API confere o token JWT, a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
 2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown. Transcrições vazias ou interrompidas são recusadas.
 3. Os dados pessoais são tratados conforme a tabela abaixo.
-4. O texto original vai para `data/raw` e o tratado para `data/sanitized`. O PDF é apagado.
-5. Textos mais antigos que `DATA_RETENTION_DAYS` são removidos das duas pastas.
+4. Somente o texto tratado é gravado, em `data/sanitized`, com um identificador único por documento. O PDF é apagado.
+5. Textos mais antigos que `DATA_RETENTION_DAYS` são removidos, inclusive os de versões anteriores em `data/raw`.
 6. O resultado volta cifrado. Cada etapa fica registrada em `logs/audit.log`.
 
 | Dado | Tratamento |
@@ -92,7 +92,7 @@ O nome informado identifica o operador na auditoria. Tokens ausentes, inválidos
 
 ### `POST /extract`
 
-Recebe o PDF no campo `file`.
+Recebe o PDF no campo `file`, com até 50 MB. Arquivos maiores recebem `413`.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -F "file=@laudo.pdf" \
@@ -102,6 +102,7 @@ curl -H "Authorization: Bearer $TOKEN" -F "file=@laudo.pdf" \
 ```json
 {
   "status": "SUCCESS",
+  "document_id": "3f2b...",
   "filename": "laudo.pdf",
   "encrypted_data": "gAAAAA...",
   "encryption_protocol": "Fernet Symmetric Encryption (AES-128-CBC / HMAC-SHA256)"
@@ -120,7 +121,9 @@ dados = json.loads(fernet.decrypt(resposta["encrypted_data"]))
 print(dados["sanitized_text"])
 ```
 
-O conteúdo decifrado traz `raw_text` (texto original), `sanitized_text`, `pii_occurrences_pseudonymized` e `timestamp`.
+O conteúdo decifrado traz `sanitized_text`, `pii_occurrences_pseudonymized` e `timestamp`. O texto tratado também fica em `data/sanitized/<document_id>.txt`.
+
+Para receber o texto original em `raw_text`, acrescente `?include_raw=true` ao endereço. Ele não é gravado em disco.
 
 ### `GET /quality`
 
@@ -156,10 +159,7 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 - **Documentação aberta:** `/docs` e `/openapi.json` descrevem a API sem exigir token.
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
 - **Transcrição por modelo generalista:** pode haver erros ou omissões. Confira nomes, valores e unidades com o PDF original.
-- **Tamanho:** a OpenAI aceita arquivos de até 50 MB.
 - **Detecção por padrões:** nomes sem rótulo, endereços, RG e datas de nascimento permanecem no texto. Revise o resultado antes de compartilhá-lo.
-- **Texto original:** fica sem cifragem em `data/raw` até o fim da retenção e também integra a resposta cifrada.
 - **Retenção:** a limpeza ocorre a cada chamada bem-sucedida de `/extract`, sem agendamento próprio.
-- **Arquivos com o mesmo nome:** o envio mais recente substitui os textos do anterior. Evite envios simultâneos com nomes iguais.
 - **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
 - **Transporte:** a API não oferece HTTPS. Em produção, use um proxy com TLS.

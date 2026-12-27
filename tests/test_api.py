@@ -80,6 +80,35 @@ class TestHealthRoute:
 class TestExtractRoute:
     """Testes para POST /extract"""
 
+    def upload(self, client, name="laudo.pdf", query=""):
+        return client.post(f"/extract{query}", files={"file": (name, b"%PDF-1.4")})
+
+    def payload(self, response):
+        encrypted = response.json()["encrypted_data"]
+        return json.loads(CryptoEngine.decrypt(encrypted, Config.CRYPTO_KEY))
+
+    def test_same_name_keeps_both_and_no_raw_on_disk(
+        self, client, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
+        ids = {self.upload(client).json().get("document_id") for _ in range(2)}
+        stored = [f for f in tmp_path.rglob("*") if f.is_file()]
+        assert len(ids) == 2
+        assert {f.stem for f in stored} == ids
+        assert {f.parent.name for f in stored} == {"sanitized"}
+
+    def test_raw_text_only_on_request(self, client):
+        assert "raw_text" not in self.payload(self.upload(client))
+        with_raw = self.upload(client, query="?include_raw=true")
+        assert "raw_text" in self.payload(with_raw)
+
+    def test_uppercase_extension_is_accepted(self, client):
+        assert self.upload(client, name="LAUDO.PDF").status_code == 200
+
+    def test_oversized_pdf_is_rejected(self, client, monkeypatch):
+        monkeypatch.setattr("app.main.MAX_PDF_BYTES", 5, raising=False)
+        assert self.upload(client).status_code == 413
+
     def test_reject_non_pdf(self, client: TestClient):
         response = client.post(
             "/extract",
@@ -109,7 +138,7 @@ class TestExtractRoute:
         encrypted = response.json()["encrypted_data"]
         decrypted_json = CryptoEngine.decrypt(encrypted, Config.CRYPTO_KEY)
         payload = json.loads(decrypted_json)
-        assert "raw_text" in payload
+        assert "raw_text" not in payload
         assert "sanitized_text" in payload
         assert "pii_occurrences_pseudonymized" in payload
         assert "timestamp" in payload
