@@ -50,6 +50,7 @@ app = FastAPI(
     description="API com suporte a LGPD, auditoria e telemetria de segurança.",
     version="1.0.0",
     lifespan=lifespan,
+    openapi_url="/openapi.json" if Config.ENABLE_DOCS else None,
     dependencies=[Depends(require_jwt)],
 )
 

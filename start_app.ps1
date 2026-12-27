@@ -13,7 +13,6 @@ if ($dockerExists) {
         Write-Host "=======================================================" -ForegroundColor Green
         Write-Host " Aplicação iniciada via Docker! " -ForegroundColor Green
         Write-Host " Endereço: http://localhost:8000" -ForegroundColor Green
-        Write-Host " Documentação da API: http://localhost:8000/docs" -ForegroundColor Green
         Write-Host "=======================================================" -ForegroundColor Green
         exit 0
     } else {

@@ -311,3 +311,9 @@ def test_retention_runs_on_startup_and_survives_errors(monkeypatch):
     with TestClient(app):
         time.sleep(0.3)
     assert len(calls) >= 2
+
+
+@pytest.mark.security
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_docs_are_closed_by_default(path):
+    assert TestClient(app).get(path).status_code == 404

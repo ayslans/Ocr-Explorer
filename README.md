@@ -54,7 +54,7 @@ uvicorn app.main:app --port 8000
 
 No Windows, `start_app.ps1` tenta o Docker e, se ele não estiver disponível, usa o Python.
 
-A API fica em `http://localhost:8000` e a documentação interativa em `http://localhost:8000/docs`.
+A API fica em `http://localhost:8000`. Para abrir a documentação interativa em `/docs`, defina `ENABLE_DOCS=true`.
 
 ## Configuração
 
@@ -65,6 +65,7 @@ A API fica em `http://localhost:8000` e a documentação interativa em `http://l
 | `OPENAI_MODEL` | Modelo usado na transcrição | Informe um modelo; o padrão é `gpt-6.2-sol` |
 | `CRYPTO_KEY` | Chave Fernet da resposta | Chave temporária, e o cliente não decifra a resposta |
 | `ANONYMIZATION_SALT` | Segredo dos pseudônimos | Pseudônimos previsíveis |
+| `ENABLE_DOCS` | Com `true`, abre `/docs` sem exigir token | Documentação fechada |
 | `AIKIDO_API_KEY` | Varredura da imagem Docker | Etapa ignorada |
 
 Para as demais variáveis, mantenha os valores do `.env.example`. A aplicação avisa na inicialização quando falta `OPENAI_API_KEY`, `CRYPTO_KEY` ou `ANONYMIZATION_SALT`.
@@ -175,7 +176,6 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 
 ## Limitações conhecidas
 
-- **Documentação aberta:** `/docs` e `/openapi.json` descrevem a API sem exigir token.
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
 - **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original.
 - **Detecção de dados pessoais:** nomes e endereços sem rótulo dependem de o modelo reconhecê-los, e RG e datas de nascimento sem rótulo permanecem no texto. Revise o resultado antes de compartilhá-lo.
