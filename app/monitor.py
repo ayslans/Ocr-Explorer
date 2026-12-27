@@ -72,7 +72,7 @@ class ISOMetricsTracker:
             json.dump(metrics, f, indent=4)
 
     @classmethod
-    def record_success(cls, latency: float, pages: int, pii_count: int):
+    def record_success(cls, latency: float, pages: int):
         metrics = cls._read_metrics()
 
         # Calculate moving average latency
@@ -83,8 +83,13 @@ class ISOMetricsTracker:
         metrics["total_files_processed"] = new_total
         metrics["avg_latency_seconds"] = ((current_avg * total) + latency) / new_total
         metrics["total_pages_ocr"] += pages
-        metrics["total_pii_redacted"] += pii_count
 
+        cls._write_metrics(metrics)
+
+    @classmethod
+    def record_pii(cls, count: int):
+        metrics = cls._read_metrics()
+        metrics["total_pii_redacted"] += count
         cls._write_metrics(metrics)
 
     @classmethod

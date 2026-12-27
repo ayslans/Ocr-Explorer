@@ -88,3 +88,17 @@ async def test_partial_transcription_is_rejected(
     fake_openai[1].update(reply_change)
     with pytest.raises(RuntimeError, match="incompleta"):
         await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
+
+
+async def test_one_extraction_counts_once(
+    fake_openai, two_page_pdf, tmp_path, monkeypatch
+):
+    fake_openai[1]["text"] = "CPF: 123.456.789-00"
+    monkeypatch.setattr(Config, "ISO_METRICS_PATH", tmp_path / "metrics.json")
+
+    await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+
+    metrics = json.loads(Config.ISO_METRICS_PATH.read_text())
+    assert metrics["total_files_processed"] == 1
+    assert metrics["total_pages_ocr"] == 2
+    assert metrics["total_pii_redacted"] == 1

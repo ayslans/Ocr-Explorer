@@ -161,5 +161,5 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 - **Texto original:** fica sem cifragem em `data/raw` até o fim da retenção e também integra a resposta cifrada.
 - **Retenção:** a limpeza ocorre a cada chamada bem-sucedida de `/extract`, sem agendamento próprio.
 - **Arquivos com o mesmo nome:** o envio mais recente substitui os textos do anterior. Evite envios simultâneos com nomes iguais.
-- **Indicadores:** `total_files_processed` conta cada extração duas vezes, o que também reduz a latência média pela metade.
+- **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
 - **Transporte:** a API não oferece HTTPS. Em produção, use um proxy com TLS.

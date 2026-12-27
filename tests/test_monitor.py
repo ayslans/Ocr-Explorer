@@ -34,7 +34,8 @@ class TestISOMetricsTracker:
         initial = ISOMetricsTracker._read_metrics()
         initial_total = initial["total_files_processed"]
 
-        ISOMetricsTracker.record_success(latency=1.5, pages=3, pii_count=2)
+        ISOMetricsTracker.record_success(latency=1.5, pages=3)
+        ISOMetricsTracker.record_pii(count=2)
 
         updated = ISOMetricsTracker._read_metrics()
         assert updated["total_files_processed"] == initial_total + 1
@@ -60,7 +61,7 @@ class TestISOMetricsTracker:
         assert updated["data_leaks_prevented"] == initial_leaks + 5
 
     def test_metrics_file_is_valid_json(self):
-        ISOMetricsTracker.record_success(latency=0.1, pages=1, pii_count=0)
+        ISOMetricsTracker.record_success(latency=0.1, pages=1)
 
         if Config.ISO_METRICS_PATH.exists():
             with open(Config.ISO_METRICS_PATH) as f:
@@ -72,8 +73,8 @@ class TestISOMetricsTracker:
         # Reset para um estado conhecido
         ISOMetricsTracker._read_metrics()
 
-        ISOMetricsTracker.record_success(latency=2.0, pages=1, pii_count=0)
-        ISOMetricsTracker.record_success(latency=4.0, pages=1, pii_count=0)
+        ISOMetricsTracker.record_success(latency=2.0, pages=1)
+        ISOMetricsTracker.record_success(latency=4.0, pages=1)
 
         updated = ISOMetricsTracker._read_metrics()
         # A média deve ser recalculada (moving average)

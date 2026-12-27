@@ -75,7 +75,7 @@ class OpenAIOCRExtractor:
                     details="OpenAI API key not configured, returned mock data for sandbox verification",
                 )
                 # Assume 1 page for mock
-                ISOMetricsTracker.record_success(latency=latency, pages=1, pii_count=0)
+                ISOMetricsTracker.record_success(latency=latency, pages=1)
                 return mock_text
 
             # Execute async OCR call using context manager for safe cleanups
@@ -121,10 +121,7 @@ class OpenAIOCRExtractor:
                 details=f"Extracted {pages_count} pages in {latency:.2f} seconds",
             )
 
-            # Note: privacy module will increment the pii redaction metrics later, so we pass 0 here
-            ISOMetricsTracker.record_success(
-                latency=latency, pages=pages_count, pii_count=0
-            )
+            ISOMetricsTracker.record_success(latency=latency, pages=pages_count)
             return extracted_text
 
         except Exception as e:
@@ -151,11 +148,7 @@ class OpenAIOCRExtractor:
         raw_text = await self.extract_text_from_pdf(pdf_path, user_id=user_id)
         sanitized_text, replacement_count = sanitize_extracted_data(raw_text)
 
-        # Update metrics with the detected PII count
-        # In a real ISO 27004 system, we update the metrics file with privacy success metrics
-        ISOMetricsTracker.record_success(
-            latency=0.0, pages=0, pii_count=replacement_count
-        )
+        ISOMetricsTracker.record_pii(count=replacement_count)
 
         log_audit_event(
             user_id=user_id,
