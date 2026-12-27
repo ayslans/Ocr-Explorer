@@ -298,6 +298,55 @@ def test_retention_covers_every_data_folder(tmp_path, monkeypatch):
     assert sorted(f.name for f in tmp_path.rglob("*.txt")) == ["new.txt"] * 3
 
 
+def test_retention_survives_file_removed_by_a_request(tmp_path, monkeypatch):
+    monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
+    for folder in ("input", "raw"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "old.txt").write_text("x")
+        os.utime(tmp_path / folder / "old.txt", (0, 0))
+    real_is_file = Path.is_file
+
+    def is_file_then_removed(path):
+        found = real_is_file(path)
+        if path.parent.name == "input":
+            path.unlink(missing_ok=True)
+        return found
+
+    monkeypatch.setattr(Path, "is_file", is_file_then_removed)
+    enforce_lgpd_retention()
+
+    assert not list(tmp_path.rglob("*.txt"))
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_retention_audit_omits_old_file_names(tmp_path, monkeypatch, caplog, fails):
+    monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
+    (tmp_path / "raw").mkdir()
+    document_id = "a" * 32
+    for name in ("ana_lima_raw.txt", f"{document_id}.txt"):
+        (tmp_path / "raw" / name).write_text("x")
+        os.utime(tmp_path / "raw" / name, (0, 0))
+    if fails:
+
+        def locked(path):
+            raise PermissionError(13, "em uso", str(path))
+
+        monkeypatch.setattr(Path, "unlink", locked)
+
+    with caplog.at_level("INFO", logger="audit_logger"):
+        enforce_lgpd_retention()
+
+    assert "ana_lima" not in caplog.text
+    assert f"{document_id}.txt" in caplog.text
+    assert caplog.text.count("LGPD_RETENTION_DELETE") == 2
+
+
+def test_retention_requires_at_least_one_day(monkeypatch):
+    monkeypatch.setattr(Config, "DATA_RETENTION_DAYS", 0)
+    with pytest.raises(RuntimeError, match="DATA_RETENTION_DAYS"):
+        Config.validate()
+
+
 def test_retention_runs_on_startup_and_survives_errors(monkeypatch):
     calls = []
 

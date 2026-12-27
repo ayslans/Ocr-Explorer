@@ -140,6 +140,8 @@ class TestSanitizeExtractedData:
         ("text", "expected"),
         [
             ("CNS: 898 0012 3456 7890", r"CNS: PSEUDO_\w{16}"),
+            ("Cartão SUS nº 898001234567890", r"Cartão SUS nº PSEUDO_\w{16}"),
+            ("| 700 0000 0000 0005 |", r"\| PSEUDO_\w{16} \|"),
             ("**RG:** 2001002003004", r"\*\*RG:\*\* PSEUDO_\w{16}"),
             ("RG nº 1234567-X", r"RG nº PSEUDO_\w{16}"),
             (
@@ -172,6 +174,8 @@ class TestSanitizeExtractedData:
             "Hemoglobina: 13,5 g/dL",
             "Leucócitos 7.200 /mm3 (4.000-11.000)",
             "CRM: 12345-SP",
+            "Leucócitos: 120 1300 1400 1500",
+            "Plaquetas: 700 0000 0000 0006",
         ],
     )
     def test_clinical_data_is_kept(self, text):
@@ -226,6 +230,41 @@ class TestSanitizeExtractedData:
             "Médico: Dr. Carlos Lima", ["Carlos Lima"]
         )
         assert sanitized == f"Médico: Dr. {generate_pseudonym('Carlos Lima')}"
+
+    @pytest.mark.parametrize(
+        "variant",
+        ["JOAO DA SILVA", "**João** da Silva", "_João da Silva_", "João Silva"],
+    )
+    def test_name_variants_share_the_pseudonym(self, variant):
+        sanitized, count = sanitize_extracted_data(variant, ["João da Silva"])
+        assert sanitized.strip("*_") == generate_pseudonym("João da Silva")
+        assert count == 1
+
+    def test_abbreviated_middle_name_is_protected(self):
+        sanitized, _ = sanitize_extracted_data(
+            "Ana P. Lima e Ana Lima", ["Ana Paula Lima"]
+        )
+        pseudonym = generate_pseudonym("Ana Paula Lima")
+        assert sanitized == f"{pseudonym} e {pseudonym}"
+
+    def test_listed_name_is_not_taken_for_a_longer_one(self):
+        sanitized, _ = sanitize_extracted_data(
+            "José Lima, filho de José Carlos Lima", ["José Carlos Lima", "José Lima"]
+        )
+        assert sanitized == (
+            f"{generate_pseudonym('José Lima')}, "
+            f"filho de {generate_pseudonym('José Carlos Lima')}"
+        )
+
+    def test_single_word_names_spare_clinical_words(self):
+        sanitized, _ = sanitize_extracted_data(
+            "Rosa: lesão rosa. ROSA tem doença de Parkinson. Dr. Parkinson.",
+            ["Rosa", "Parkinson"],
+        )
+        rosa, parkinson = map(generate_pseudonym, ("Rosa", "Parkinson"))
+        assert sanitized == (
+            f"{rosa}: lesão rosa. {rosa} tem doença de Parkinson. Dr. {parkinson}."
+        )
 
     def test_short_names_from_model_are_ignored(self):
         text = "Vitamina B e D"

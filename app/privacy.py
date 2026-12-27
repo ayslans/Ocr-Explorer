@@ -9,6 +9,11 @@ CPF_PATTERN = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b")
 PHONE_PATTERN = re.compile(r"\b\(?\d{2}\)?\s?\d{4,5}-?\d{4}\b")
 CNS_PATTERN = re.compile(r"\b\d{3}[ .]?\d{4}[ .]?\d{4}[ .]?\d{4}\b")
+LABELLED_CNS_PATTERN = re.compile(
+    r"\b(?:CNS|cart[ãa]o\s+(?:do\s+)?SUS|cart[ãa]o\s+nacional\s+de\s+sa[úu]de)\b"
+    r"[^\w\n]{0,6}(?:n[º°o.]*[^\w\n]{0,3})?(\d{3}[ .]?\d{4}[ .]?\d{4}[ .]?\d{4})\b",
+    re.IGNORECASE,
+)
 RG_PATTERN = re.compile(
     r"\b(?:RG|registro\s+geral|identidade)\b[^\w\n]{0,6}(?:n[º°o.]*[^\w\n]{0,3})?"
     r"((?:[A-Z]{2}[-. ]?)?\d[\d.\-]{3,12}[\dX])\b",
@@ -63,30 +68,110 @@ def generate_pseudonym(value: str) -> str:
     return f"PSEUDO_{hashed[:16].upper()}"
 
 
+def _is_cns(number: str) -> bool:
+    """Checks the CNS digits, so that adjacent lab results are not taken for one."""
+    digits = re.sub(r"\D", "", number)
+    weighted_sum = sum(int(d) * (15 - i) for i, d in enumerate(digits))
+    valid_start = digits[0] in "789" or (
+        digits[0] in "12" and digits[11:14] in ("000", "001")
+    )
+    return valid_start and weighted_sum % 11 == 0
+
+
 def _replace(
     pattern: re.Pattern[str], replacement: Callable[[str], str], text: str
 ) -> tuple[str, int]:
-    """Replaces the pattern's group 1, or the whole match if it has no group."""
+    """
+    Replaces the pattern's group 1, or the whole match if it has no group.
+    Returns the text and the count of values that changed.
+    """
+    count = 0
 
     def swap(match: re.Match[str]) -> str:
+        nonlocal count
         start, end = (i - match.start() for i in match.span(pattern.groups))
         found = match.group()
-        return found[:start] + replacement(found[start:end]) + found[end:]
+        new_value = replacement(found[start:end])
+        count += new_value != found[start:end]
+        return found[:start] + new_value + found[end:]
 
-    return pattern.subn(swap, text)
+    return pattern.sub(swap, text), count
+
+
+ACCENT_GROUPS = ("aáàâãä", "eéèêë", "iíìîï", "oóòôõö", "uúùûü", "cç", "nñ")
+WORD_GAP = r"[\s*_]+"  # Markdown emphasis may split a name
+
+
+def _any_accent(word: str) -> str:
+    """Regex for the word with or without accents, keeping each letter's case."""
+    regex = ""
+    for char in word:
+        group = next((g for g in ACCENT_GROUPS if char.lower() in g), "")
+        group = group if char.islower() else group.upper()
+        regex += f"[{group}]" if group else re.escape(char)
+    return regex
+
+
+def _whole(regex: str, flags: int = re.IGNORECASE) -> re.Pattern[str]:
+    # "_" counts as a boundary because it is also Markdown emphasis
+    return re.compile(rf"(?<![^\W_])(?:{regex})(?![^\W_])", flags)
+
+
+def _split_phrases(phrases: Iterable[str], min_length: int = 3) -> list[list[str]]:
+    """Words of each distinct phrase, longest first, preferring accented spellings."""
+    distinct = {tuple(p.split()) for p in phrases if len(p.strip()) >= min_length}
+    return [
+        list(words)
+        for words in sorted(
+            distinct,
+            key=lambda w: (-len(" ".join(w)), " ".join(w).isascii(), w),
+        )
+    ]
+
+
+def _phrase_pattern(words: list[str]) -> re.Pattern[str]:
+    if len(words) > 1:
+        return _whole(WORD_GAP.join(map(_any_accent, words)))
+    # A single word may also be a common one: "Rosa" is a name, "rosa" is a color
+    word = words[0]
+    forms = "|".join(map(_any_accent, sorted({word, word.upper(), word.title()})))
+    eponym = "".join(
+        f"(?<!(?i:{prefix} de ))"
+        for prefix in ("doença", "doenca", "síndrome", "sindrome", "mal")
+    )
+    return _whole(f"{eponym}(?:{forms})", re.NOFLAG)
 
 
 def _phrase_patterns(
     phrases: Iterable[str], min_length: int = 3
 ) -> list[re.Pattern[str]]:
-    """Whole-phrase patterns, longest first, tolerant to case and line breaks."""
-    words = {tuple(p.split()) for p in phrases if len(p.strip()) >= min_length}
-    return [
-        re.compile(
-            r"(?<!\w)" + r"\s+".join(map(re.escape, w)) + r"(?!\w)", re.IGNORECASE
-        )
-        for w in sorted(words, key=lambda w: (-len(" ".join(w)), w))
-    ]
+    return [_phrase_pattern(words) for words in _split_phrases(phrases, min_length)]
+
+
+def _name_rules(
+    names: Iterable[str],
+) -> list[tuple[re.Pattern[str], Callable[[str], str]]]:
+    """Every variant of a name receives the pseudonym of the listed name."""
+    full: list[tuple[re.Pattern[str], Callable[[str], str]]] = []
+    shortened = full.copy()
+    for words in _split_phrases(names):
+        pseudonym = generate_pseudonym(" ".join(words))
+
+        def replacement(_: str, pseudonym: str = pseudonym) -> str:
+            return pseudonym
+
+        full.append((_phrase_pattern(words), replacement))
+        if len(words) > 2:
+            first, *middle, last = map(_any_accent, words)
+            optional = "".join(
+                rf"(?:(?:{regex}|{_any_accent(word[0])}\.?){WORD_GAP})?"
+                for regex, word in zip(middle, words[1:-1], strict=True)
+            )
+            shortened.append(
+                (_whole(f"{first}{WORD_GAP}{optional}{last}"), replacement)
+            )
+    # Full names first: a listed "José Lima" is not a short "José Carlos Lima"
+    return full + shortened
 
 
 def sanitize_extracted_data(
@@ -116,10 +201,11 @@ def sanitize_extracted_data(
     # Addresses first: they may contain a name or a CEP
     for pattern, replacement in (
         *((p, lambda _: "[ADDRESS_REDACTED]") for p in _phrase_patterns(addresses)),
-        *((p, generate_pseudonym) for p in _phrase_patterns(names)),
+        *_name_rules(names),
         *((p, generate_pseudonym) for p in ids),
         *((p, lambda _: "[BIRTHDATE_REDACTED]") for p in dates),
-        (CNS_PATTERN, generate_pseudonym),
+        (LABELLED_CNS_PATTERN, generate_pseudonym),
+        (CNS_PATTERN, lambda n: generate_pseudonym(n) if _is_cns(n) else n),
         (RG_PATTERN, generate_pseudonym),
         (BIRTHDATE_PATTERN, lambda _: "[BIRTHDATE_REDACTED]"),
         (ADDRESS_PATTERN, lambda _: "[ADDRESS_REDACTED]"),
