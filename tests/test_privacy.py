@@ -280,3 +280,35 @@ class TestSanitizeExtractedData:
     def test_short_names_from_model_are_ignored(self):
         text = "Vitamina B e D"
         assert sanitize_extracted_data(text, ["B", ""]) == (text, 0)
+
+
+def test_table_columns_are_protected_without_the_model():
+    text = (
+        "| Paciente | RG | Nascimento | Hb |\n|---|---|---|---|\n"
+        "| Ana Lima | 1234567 | 01/02/1980 | 13,5 g/dL |\n\nAna Lima retornou."
+    )
+    result, _ = sanitize_extracted_data(text)
+    assert not any(v in result for v in ("Ana", "1234567", "1980"))
+    assert "13,5 g/dL" in result
+
+
+def test_unlabelled_rg_is_protected():
+    result, _ = sanitize_extracted_data("12.345.678-9 e 15.000-400.000")
+    assert "12.345" not in result
+    assert "15.000-400.000" in result
+
+
+def test_metal_result_is_not_taken_for_a_surname():
+    result, _ = sanitize_extracted_data("Ferro 80 µg/dL. Sr. Ferro, 45 anos", ["Ferro"])
+    assert "Ferro 80 µg/dL" in result
+    assert "Sr. Ferro" not in result
+
+
+def test_single_name_before_a_result_is_protected():
+    assert "Ana" not in sanitize_extracted_data("| Ana | 13,5 g/dL |", ["Ana"])[0]
+
+
+def test_result_with_unit_on_the_address_line_is_kept():
+    text = "Endereço: Rua X, 10 Colesterol total 180 mg/dL"
+    result, _ = sanitize_extracted_data(text)
+    assert result == "Endereço: [ADDRESS_REDACTED] Colesterol total 180 mg/dL"

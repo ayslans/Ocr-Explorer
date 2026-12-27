@@ -26,6 +26,12 @@ BIRTHDATE_PATTERN = re.compile(
     r"|\d{1,2}[º°]? de \w+ de \d{4})\b",
     re.IGNORECASE,
 )
+RG_FORMAT_PATTERN = re.compile(r"(?<![\d.,])\b\d{1,2}\.\d{3}\.\d{3}-[\dXx]\b(?![.,]\d)")
+# A value with a clinical unit: " 80 µg/dL", " | 80 | µg/dL", ": 12 %"
+RESULT = (
+    r"[ \t|:*_]+\d+(?:[.,]\d+)*[ \t|]*"
+    r"(?:(?:[mµμnpf]?g|mcg|[mµμn]?UI?|m?mol|mEq|fL)(?:/\w+)?(?![\w/])|%|mm/h|mm³)"
+)
 # Next "Label:" on the line, unless it is a part of the address
 NEXT_LABEL = (
     r"(?<![ \t])[ \t]+[*_]*"
@@ -33,9 +39,10 @@ NEXT_LABEL = (
     r"[*_ \t]*:)"
     r"(?:(?-i:[A-ZÀ-Þ][\w/.\-]*(?: [a-zà-ÿ]+){0,3})|[^\W\d][\w/.\-]*)[*_ \t]*:"
 )
+NEXT_RESULT = rf"[ \t]+(?-i:[A-ZÀ-Þ][\w/.\-]*(?: [a-zà-ÿ]+){{0,3}}){RESULT}"
 ADDRESS_PATTERN = re.compile(
     r"\bendere[çc]o\b[*_ \t]*:[*_ \t]*(?=[^\s*_])(?!\[ADDRESS_REDACTED\])"
-    rf"((?:(?!{NEXT_LABEL})[^\n|])+)",
+    rf"((?:(?!{NEXT_LABEL}|{NEXT_RESULT})[^\n|])+)",
     re.IGNORECASE,
 )
 LABELLED_CEP_PATTERN = re.compile(
@@ -160,6 +167,17 @@ def _short_form_pattern(words: list[str]) -> re.Pattern[str]:
     return _whole(f"{first}{WORD_GAP}{optional}{last}")
 
 
+METALS = ("ferro", "cobre", "chumbo", "zinco", "prata")
+
+
+def _name_pattern(words: list[str]) -> re.Pattern[str]:
+    """A surname such as Ferro is also a metal, when a result follows it."""
+    pattern = _phrase_pattern(words)
+    if len(words) > 1 or words[0].lower() not in METALS:
+        return pattern
+    return re.compile(rf"{pattern.pattern}(?!(?i:{RESULT}))", pattern.flags)
+
+
 def _name_rules(
     names: Iterable[str],
 ) -> list[tuple[re.Pattern[str], Callable[[str], str]]]:
@@ -179,8 +197,54 @@ def _name_rules(
         return lambda _: pseudonym(name)
 
     # Without a single owner, the listed spelling defines the pseudonym
-    full = [(_phrase_pattern(words), listed_as(" ".join(words))) for words in listed]
+    full = [(_name_pattern(words), listed_as(" ".join(words))) for words in listed]
     return full + [(pattern, pseudonym) for pattern, _ in people]
+
+
+# Parameter of sanitize_extracted_data that receives the cells under each header.
+# "Nome" alone is left out: it is usually the name of the exam.
+TABLE_HEADERS = {
+    "paciente": 0,
+    "nome do paciente": 0,
+    "médico": 0,
+    "médico solicitante": 0,
+    "endereço": 1,
+    "rg": 2,
+    "cpf": 2,
+    "cns": 2,
+    "cartão sus": 2,
+    "nascimento": 3,
+    "data de nascimento": 3,
+    "dn": 3,
+}
+# Cells such as "N/A", "-" and "[ILEGÍVEL]" are not personal data
+TABLE_CELLS = (r"[^\W\d_][^\d_/\[\]]{2,}", r"[^\[\]]{6,}", r"[^\[\]]*\d[^\[\]]*")
+TABLE_RULE = re.compile(r"[\s|:]*-[\s|:\-]*")
+
+
+def _cells(line: str) -> list[str]:
+    row = line.strip().removeprefix("|").removesuffix("|")
+    return [cell.strip(" \t*_") for cell in row.split("|")]
+
+
+def _table_personal_data(
+    text: str,
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Names, addresses, IDs and birth dates of the Markdown table columns."""
+    found: tuple[list[str], list[str], list[str], list[str]] = ([], [], [], [])
+    kinds: list[int | None] = []
+    previous = ""
+    for line in text.splitlines():
+        if "|" not in line:
+            kinds = []
+        elif TABLE_RULE.fullmatch(line):
+            kinds = [TABLE_HEADERS.get(cell.lower()) for cell in _cells(previous)]
+        else:
+            for kind, cell in zip(kinds, _cells(line), strict=False):
+                if kind is not None and re.fullmatch(TABLE_CELLS[min(kind, 2)], cell):
+                    found[kind].append(cell)
+        previous = line
+    return found
 
 
 def sanitize_extracted_data(
@@ -200,6 +264,13 @@ def sanitize_extracted_data(
 
     Returns the sanitized text and the count of privacy replacements made.
     """
+    table = _table_personal_data(raw_text)
+    names, addresses, id_numbers, birth_dates = (
+        [*given, *cells]
+        for given, cells in zip(
+            (names, addresses, id_numbers, birth_dates), table, strict=True
+        )
+    )
     sanitized_text = raw_text
     replacements_count = 0
 
@@ -216,6 +287,7 @@ def sanitize_extracted_data(
         (LABELLED_CNS_PATTERN, generate_pseudonym),
         (CNS_PATTERN, lambda n: generate_pseudonym(n) if _is_cns(n) else n),
         (RG_PATTERN, generate_pseudonym),
+        (RG_FORMAT_PATTERN, generate_pseudonym),
         (BIRTHDATE_PATTERN, lambda _: "[BIRTHDATE_REDACTED]"),
         (ADDRESS_PATTERN, lambda _: "[ADDRESS_REDACTED]"),
         (LABELLED_CEP_PATTERN, lambda _: "[ADDRESS_REDACTED]"),
