@@ -109,7 +109,7 @@ Ao iniciar e a cada 24 horas, a API remove os arquivos de `data/` mais antigos q
 
 ### Instalação
 
-1. Clone o repositório. Ele é privado, portanto use uma conta com acesso:
+1. Clone o repositório:
    ```bash
    git clone https://github.com/ayslans/Ocr-Explorer.git
    cd Ocr-Explorer
