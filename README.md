@@ -72,7 +72,7 @@ flowchart LR
 ```
 
 1. A API confere o token JWT, a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
-2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown e a lista de nomes, endereços, documentos e datas de nascimento citados. Transcrições vazias ou interrompidas são recusadas.
+2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown e a lista de nomes, endereços, documentos e datas de nascimento citados. Se alguma página não tiver números em texto embutido, como nas digitalizadas, o documento é transcrito duas vezes para comparação. Transcrições vazias ou interrompidas são recusadas.
 3. Os dados pessoais são tratados conforme a tabela abaixo.
 4. Somente o texto tratado é gravado, em `data/sanitized`, com um identificador único por documento. O PDF é apagado.
 5. O resultado volta cifrado. Cada etapa fica registrada em `logs/audit.log`.
@@ -104,7 +104,7 @@ Ao iniciar e a cada 24 horas, a API remove os arquivos de `data/` mais antigos q
 
 ### Pré-requisitos
 
-* Docker com Compose ou Python 3.11 ou superior
+* Docker com Compose. No Windows, use o Docker Desktop ou o Docker na WSL
 * Uma chave da [API da OpenAI](https://platform.openai.com/api-keys). Sem ela, a API responde com um laudo fictício, útil para testar o fluxo
 
 ### Instalação
@@ -114,14 +114,15 @@ Ao iniciar e a cada 24 horas, a API remove os arquivos de `data/` mais antigos q
    git clone https://github.com/ayslans/Ocr-Explorer.git
    cd Ocr-Explorer
    ```
-2. Copie `.env.example` para `.env` e preencha os valores, conforme a [configuração](#configuração). Sem `JWT_SECRET`, a API não inicia.
-3. Inicie a API com Docker ou com Python. No Windows, `start_app.ps1` tenta o Docker e, se ele não estiver disponível, usa o Python.
-
-#### Com Docker
-
-```bash
-docker compose up -d --build
-```
+2. Copie `.env.example` para `.env` e construa a imagem:
+   ```bash
+   docker compose build
+   ```
+3. Preencha o `.env`, conforme a [configuração](#configuração). Sem `JWT_SECRET`, a API não inicia.
+4. Inicie a API. Use o mesmo comando para aplicar mudanças no código ou no `.env`:
+   ```bash
+   docker compose up -d --build
+   ```
 
 A API fica em `https://localhost`, atrás do Caddy, e a porta 8000 não é publicada. O certificado local é emitido pelo próprio Caddy, e o cliente precisa confiar nele. Para exportá-lo:
 
@@ -131,16 +132,7 @@ docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.cr
 
 Para uso em rede, defina `API_DOMAIN` com um domínio público. Com as portas 80 e 443 acessíveis pela internet, o Caddy obtém e renova um certificado válido, sem essa etapa.
 
-#### Com Python
-
-```bash
-python -m venv .venv
-source .venv/bin/activate      # Windows: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn app.main:app --port 8000
-```
-
-Nesse modo, a API fica em `http://localhost:8000`, sem HTTPS. Para abrir a documentação interativa em `/docs`, defina `ENABLE_DOCS=true`.
+Para abrir a documentação interativa em `https://localhost/docs`, defina `ENABLE_DOCS=true`.
 
 ### Configuração
 
@@ -160,9 +152,9 @@ Para gerar os segredos:
 
 ```bash
 # CRYPTO_KEY
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+docker compose run --rm --no-deps --entrypoint python ocr_extractor -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 # JWT_SECRET e ANONYMIZATION_SALT (um valor para cada)
-python -c "import secrets; print(secrets.token_urlsafe(32))"
+docker compose run --rm --no-deps --entrypoint python ocr_extractor -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
 <p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
@@ -171,24 +163,20 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 
 ### Autenticação
 
-Todas as rotas exigem um token JWT no cabeçalho `Authorization: Bearer`. Emita um token por operador, no computador que tem o `.env`:
+Todas as rotas exigem um token JWT no cabeçalho `Authorization: Bearer`. Com a API em execução, emita um token por operador, no computador que tem o `.env`:
 
 ```bash
-python scripts/create_token.py ana               # válido por 8 horas
-python scripts/create_token.py ana --hours 720   # válido por 30 dias
+docker compose exec ocr_extractor python scripts/create_token.py ana               # válido por 8 horas
+docker compose exec ocr_extractor python scripts/create_token.py ana --hours 720   # válido por 30 dias
 ```
-
-No Docker: `docker compose exec ocr_extractor python scripts/create_token.py ana`.
 
 O nome informado identifica o operador na auditoria. Tokens ausentes, inválidos, expirados ou revogados recebem `401`.
 
 O comando também exibe o identificador do token. Guarde-o para revogar o acesso antes do prazo, com efeito imediato:
 
 ```bash
-python scripts/revoke_token.py <identificador>
+docker compose exec ocr_extractor python scripts/revoke_token.py <identificador>
 ```
-
-No Docker: `docker compose exec ocr_extractor python scripts/revoke_token.py <identificador>`.
 
 Sem o identificador, troque o `JWT_SECRET`, o que invalida todos os tokens. Guarde o `JWT_SECRET` apenas no servidor e entregue aos clientes somente o token.
 
@@ -223,40 +211,46 @@ dados = json.loads(fernet.decrypt(resposta["encrypted_data"]))
 print(dados["sanitized_text"])
 ```
 
-O conteúdo decifrado traz `sanitized_text`, `pii_occurrences_pseudonymized`, `unverified_numbers` e `timestamp`. O texto tratado também fica em `data/sanitized/<document_id>.txt`.
+O conteúdo decifrado traz `sanitized_text`, `pii_occurrences_pseudonymized`, `unverified_numbers`, `verification_method` e `timestamp`. O texto tratado também fica em `data/sanitized/<document_id>.txt`.
 
-O campo `unverified_numbers` ajuda na conferência da transcrição:
+O campo `verification_method` informa como os números foram conferidos:
 
 | Valor | Significado |
 |---|---|
-| `[]` | Todos os números do texto embutido no PDF aparecem na transcrição |
-| `["13,5"]` | Números do PDF ausentes na transcrição. Confira-os no original |
-| `null` | Documento digitalizado, sem texto embutido para comparar |
+| `"pdf_text"` | Comparação com o texto embutido no PDF |
+| `"second_reading"` | Comparação entre duas transcrições do documento. É menos confiável, pois as duas podem repetir o mesmo erro |
+| `null` | Sem conferência: laudo fictício, usado quando falta `OPENAI_API_KEY` |
+
+O campo `unverified_numbers` lista o que precisa ser conferido no original:
+
+| Valor | Significado |
+|---|---|
+| `[]` | Nenhuma diferença encontrada |
+| `["4,05", "6,05"]` | Números do PDF ausentes na transcrição ou diferentes entre as duas leituras |
+| `null` | Sem conferência |
 
 Para receber o texto original em `raw_text`, acrescente `?include_raw=true` ao endereço. Ele não é gravado em disco.
 
 ### Verificar a qualidade: `GET /quality`
 
-Executa Bandit, detect-secrets, Black, Ruff, Vulture, Mypy e a suíte de testes sobre o próprio projeto e devolve um relatório. No Docker, a consulta levou cerca de 40 segundos, portanto não serve como verificação de disponibilidade. Configure o cliente com um tempo limite maior.
+Executa Bandit, detect-secrets, Black, Ruff, Vulture, Mypy e a suíte de testes sobre o próprio projeto e devolve um relatório. A consulta levou cerca de 40 segundos, portanto não serve como verificação de disponibilidade. Configure o cliente com um tempo limite maior.
 
-A varredura do Aikido usa o comando `docker`, ausente dentro do contêiner. Nesse caso, rode `python scripts/security_scan.py` na máquina hospedeira.
+A varredura do Aikido usa o comando `docker`, ausente dentro do contêiner. Para fazê-la, rode `python scripts/security_scan.py` na máquina hospedeira, com Python e o pacote `python-dotenv`.
 
 <p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
 
 ## Limitações conhecidas
 
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
-- **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original.
+- **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original. Em documentos digitalizados, a segunda leitura dobra o custo e não detecta um erro repetido nas duas. Em cinco laudos fictícios quase ilegíveis, a lista apontou só 2 dos 5 resultados errados, embora trouxesse alguma divergência em todos. Por isso, se a lista não estiver vazia ou o texto tiver `[ILEGÍVEL]`, confira o documento inteiro, e recuse imagens em que uma pessoa tenha dificuldade de ler os dígitos.
 - **Detecção de dados pessoais:** dados sem rótulo, como os de tabelas, dependem de o modelo reconhecê-los. Um nome de uma só palavra pode coincidir com um termo clínico escrito com inicial maiúscula. Em `unverified_numbers`, pode aparecer um número pessoal que o modelo transcreveu errado. Na linha de um endereço com rótulo, um resultado escrito sem dois-pontos (`Glicose 99`) pode ser ocultado. Revise o resultado antes de compartilhá-lo.
 - **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
-- **Transporte:** a execução direta em Python não oferece HTTPS. Use-a somente na própria máquina.
 
 <p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
 
 ## Próximos passos
 
 - [ ] Validar a transcrição e a proteção de dados com laudos variados, inclusive manuscritos e de baixa qualidade
-- [ ] Testar `start_app.ps1` com Docker no Windows
 
 Consulte as [issues abertas](https://github.com/ayslans/Ocr-Explorer/issues) para outras propostas e problemas conhecidos.
 
@@ -273,9 +267,20 @@ A `main` é protegida: toda alteração passa por um pull request.
 5. Abra um pull request
 
 ```bash
-python -m pytest                    # testes, com cobertura mínima de 60%
-python -m scripts.quality_check     # todas as verificações; Black e Ruff alteram arquivos
-python scripts/debug_server.py      # servidor com depurador na porta 5678
+docker compose up -d --build
+
+# testes, com cobertura mínima de 60%
+docker compose exec ocr_extractor python -m pytest
+
+# todas as verificações; Black e Ruff alteram os arquivos de app/
+docker compose run --rm --no-deps -v ./app:/app/app --entrypoint python ocr_extractor -m scripts.quality_check
+```
+
+Para depurar, pare a API e inicie o servidor que aguarda o depurador na porta 5678:
+
+```bash
+docker compose stop ocr_extractor
+docker compose run --rm --service-ports --use-aliases --entrypoint python ocr_extractor scripts/debug_server.py
 ```
 
 Os testes usam uma pasta temporária e não chamam a OpenAI.
