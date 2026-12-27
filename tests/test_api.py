@@ -141,6 +141,7 @@ class TestExtractRoute:
         payload = json.loads(decrypted_json)
         assert "raw_text" not in payload
         assert payload["unverified_numbers"] is None
+        assert payload["verification_method"] is None
         assert "sanitized_text" in payload
         assert "pii_occurrences_pseudonymized" in payload
         assert "timestamp" in payload

@@ -31,15 +31,18 @@ def fake_openai(monkeypatch):
 
     def fake_api(request: httpx.Request) -> httpx.Response:
         sent.update(json.loads(request.content), path=request.url.path)
+        sent["calls"] = sent.get("calls", 0) + 1
+        second = reply.get("second", {}) if sent["calls"] == 2 else {}
+        answer = reply | second
         if "error" in reply:
             return httpx.Response(401, json={"error": reply["error"]})
         body = json.dumps(
             {
-                "markdown": reply["text"],
-                "person_names": reply["names"],
+                "markdown": answer["text"],
+                "person_names": answer["names"],
                 "addresses": [],
-                "id_numbers": reply.get("ids", []),
-                "birth_dates": reply.get("births", []),
+                "id_numbers": answer.get("ids", []),
+                "birth_dates": answer.get("births", []),
             }
         )
         if reply["status"] == "incomplete":
@@ -83,9 +86,9 @@ async def test_pdf_is_transcribed(fake_openai, two_page_pdf, monkeypatch):
         lambda **metrics: pages.append(metrics["pages"]),
     )
 
-    transcription, _ = await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
+    readings, _ = await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
 
-    assert transcription.markdown == "texto do laudo"
+    assert readings[0].markdown == "texto do laudo"
     assert pages == [2]
     assert sent["path"].endswith("/responses")
     assert sent["store"] is False
@@ -185,7 +188,7 @@ async def test_unreadable_text_layer_does_not_block_transcription(
     monkeypatch.setattr("pypdf.PageObject.extract_text", broken)
     result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
     assert result.raw_text == "texto do laudo"
-    assert result.unverified_numbers is None
+    assert result.verification_method == "second_reading"
 
 
 async def test_openai_error_does_not_expose_the_key(fake_openai, two_page_pdf, caplog):
@@ -200,3 +203,51 @@ async def test_openai_error_does_not_expose_the_key(fake_openai, two_page_pdf, c
         await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
     assert "chave-mascarada" not in str(error.value) + caplog.text
     assert "invalid_api_key" in caplog.text
+
+
+async def test_scanned_report_lists_numbers_that_differ_between_readings(
+    fake_openai, two_page_pdf
+):
+    fake_openai[1].update(text="Hb 11,8 TSH 4,05", second={"text": "Hb 11,8 TSH 6,05"})
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert fake_openai[0]["calls"] == 2
+    assert result.raw_text == "Hb 11,8 TSH 4,05"
+    assert result.unverified_numbers == ["4,05", "6,05"]
+    assert result.verification_method == "second_reading"
+
+
+async def test_personal_data_found_in_one_reading_is_protected_in_both(
+    fake_openai, two_page_pdf
+):
+    fake_openai[1].update(
+        text="Ana Lima 28.456.789-1 e 23.456.789-1",
+        ids=["28.456.789-1"],
+        second={
+            "text": "Ana Lima 23.456.789-1",
+            "names": ["Ana Lima"],
+            "ids": ["23.456.789-1"],
+        },
+    )
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert "Ana" not in result.sanitized_text
+    assert "456" not in result.sanitized_text
+    assert result.unverified_numbers == []
+
+
+@pytest.mark.parametrize(
+    ("page_texts", "calls", "method"),
+    [
+        (["Hb 13,5", "TSH 2"], 1, "pdf_text"),
+        (["Hb 13,5", "Digitalizado com aplicativo"], 2, "second_reading"),
+    ],
+)
+async def test_every_page_needs_numbers_to_skip_the_second_reading(
+    fake_openai, two_page_pdf, monkeypatch, page_texts, calls, method
+):
+    pages = iter(page_texts)
+    monkeypatch.setattr("pypdf.PageObject.extract_text", lambda _: next(pages))
+    fake_openai[1]["text"] = "Hb 13,5 TSH 2"
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert fake_openai[0]["calls"] == calls
+    assert result.verification_method == method
+    assert result.unverified_numbers == []

@@ -320,9 +320,10 @@ async def extract_and_sanitize_pdf(
 
     try:
         extractor = OpenAIOCRExtractor()
-        raw_text, sanitized_text, replaced_pii, unverified_numbers = (
-            await extractor.extract_and_sanitize(pdf_path=pdf_path, user_id=user_id)
+        extraction = await extractor.extract_and_sanitize(
+            pdf_path=pdf_path, user_id=user_id
         )
+        sanitized_text = extraction.sanitized_text
 
         sanitized_file_path = sanitized_output_dir / f"{document_id}.txt"
         await asyncio.to_thread(_save_file, sanitized_file_path, sanitized_text)
@@ -351,19 +352,20 @@ async def extract_and_sanitize_pdf(
         # Encrypt the payload to protect transit to the overlay .exe application
         payload_data = {
             "sanitized_text": sanitized_text,
-            "pii_occurrences_pseudonymized": replaced_pii,
-            "unverified_numbers": unverified_numbers,
+            "pii_occurrences_pseudonymized": extraction.replaced_pii,
+            "unverified_numbers": extraction.unverified_numbers,
+            "verification_method": extraction.verification_method,
             "timestamp": datetime.now(UTC).isoformat(),
         }
         if include_raw:
-            payload_data["raw_text"] = raw_text
+            payload_data["raw_text"] = extraction.raw_text
         encrypted_payload = CryptoEngine.encrypt(
             json.dumps(payload_data), Config.CRYPTO_KEY
         )
 
         # Prevenção contra Memory Scraping (Pentest): deletar payload sensível em texto puro da memória
         del payload_data
-        del raw_text
+        del extraction
         del sanitized_text
         gc.collect()
 

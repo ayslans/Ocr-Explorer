@@ -4,7 +4,7 @@ test_verification.py — Conferência dos números da transcrição com o PDF.
 
 import pytest
 
-from app.verification import find_missing_numbers
+from app.verification import find_divergent_numbers, find_missing_numbers
 
 
 @pytest.mark.parametrize(
@@ -19,3 +19,17 @@ from app.verification import find_missing_numbers
 )
 def test_find_missing_numbers(source, transcription, expected):
     assert find_missing_numbers(source, transcription) == expected
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ("TSH 6,05 Hb 11,8", "Hb: 11,8 TSH: 6,05", []),
+        ("TSH 4,05", "TSH 6,05", ["4,05", "6,05"]),
+        ("TSH 4,05", "TSH [ILEGÍVEL]", ["4,05"]),
+        ("TSH 4,05 T4 4,05", "TSH 6,05 T4 4,05", ["4,05", "6,05"]),
+        ("sem números", "", []),
+    ],
+)
+def test_find_divergent_numbers(first, second, expected):
+    assert find_divergent_numbers(first, second) == expected

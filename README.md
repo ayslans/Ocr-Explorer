@@ -72,7 +72,7 @@ flowchart LR
 ```
 
 1. A API confere o token JWT, a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
-2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown e a lista de nomes, endereços, documentos e datas de nascimento citados. Transcrições vazias ou interrompidas são recusadas.
+2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown e a lista de nomes, endereços, documentos e datas de nascimento citados. Se alguma página não tiver números em texto embutido, como nas digitalizadas, o documento é transcrito duas vezes para comparação. Transcrições vazias ou interrompidas são recusadas.
 3. Os dados pessoais são tratados conforme a tabela abaixo.
 4. Somente o texto tratado é gravado, em `data/sanitized`, com um identificador único por documento. O PDF é apagado.
 5. O resultado volta cifrado. Cada etapa fica registrada em `logs/audit.log`.
@@ -223,15 +223,23 @@ dados = json.loads(fernet.decrypt(resposta["encrypted_data"]))
 print(dados["sanitized_text"])
 ```
 
-O conteúdo decifrado traz `sanitized_text`, `pii_occurrences_pseudonymized`, `unverified_numbers` e `timestamp`. O texto tratado também fica em `data/sanitized/<document_id>.txt`.
+O conteúdo decifrado traz `sanitized_text`, `pii_occurrences_pseudonymized`, `unverified_numbers`, `verification_method` e `timestamp`. O texto tratado também fica em `data/sanitized/<document_id>.txt`.
 
-O campo `unverified_numbers` ajuda na conferência da transcrição:
+O campo `verification_method` informa como os números foram conferidos:
 
 | Valor | Significado |
 |---|---|
-| `[]` | Todos os números do texto embutido no PDF aparecem na transcrição |
-| `["13,5"]` | Números do PDF ausentes na transcrição. Confira-os no original |
-| `null` | Documento digitalizado, sem texto embutido para comparar |
+| `"pdf_text"` | Comparação com o texto embutido no PDF |
+| `"second_reading"` | Comparação entre duas transcrições do documento. É menos confiável, pois as duas podem repetir o mesmo erro |
+| `null` | Sem conferência: laudo fictício, usado quando falta `OPENAI_API_KEY` |
+
+O campo `unverified_numbers` lista o que precisa ser conferido no original:
+
+| Valor | Significado |
+|---|---|
+| `[]` | Nenhuma diferença encontrada |
+| `["4,05", "6,05"]` | Números do PDF ausentes na transcrição ou diferentes entre as duas leituras |
+| `null` | Sem conferência |
 
 Para receber o texto original em `raw_text`, acrescente `?include_raw=true` ao endereço. Ele não é gravado em disco.
 
@@ -246,7 +254,7 @@ A varredura do Aikido usa o comando `docker`, ausente dentro do contêiner. Ness
 ## Limitações conhecidas
 
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
-- **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original.
+- **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original. Em documentos digitalizados, a segunda leitura dobra o custo e não detecta um erro repetido nas duas. Em cinco laudos fictícios quase ilegíveis, a lista apontou só 2 dos 5 resultados errados, embora trouxesse alguma divergência em todos. Por isso, se a lista não estiver vazia ou o texto tiver `[ILEGÍVEL]`, confira o documento inteiro, e recuse imagens em que uma pessoa tenha dificuldade de ler os dígitos.
 - **Detecção de dados pessoais:** dados sem rótulo, como os de tabelas, dependem de o modelo reconhecê-los. Um nome de uma só palavra pode coincidir com um termo clínico escrito com inicial maiúscula. Em `unverified_numbers`, pode aparecer um número pessoal que o modelo transcreveu errado. Na linha de um endereço com rótulo, um resultado escrito sem dois-pontos (`Glicose 99`) pode ser ocultado. Revise o resultado antes de compartilhá-lo.
 - **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
 - **Transporte:** a execução direta em Python não oferece HTTPS. Use-a somente na própria máquina.
