@@ -9,6 +9,7 @@ import httpx2 as httpx
 import pytest
 from openai import AsyncOpenAI
 from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from app.config import Config
 from app.extractor import OpenAIOCRExtractor
@@ -317,3 +318,52 @@ async def test_second_reading_may_use_another_model(
     monkeypatch.setattr(Config, "OPENAI_SECOND_MODEL", "gpt-6-luna")
     await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
     assert sorted(fake_openai[0]["models"]) == ["gpt-6-luna", "gpt-6.2-sol"]
+
+
+async def test_newborn_exam_date_does_not_require_review(fake_openai, two_page_pdf):
+    fake_openai[1].update(
+        text="Nascimento: 05/03/2026\nColeta: 06/03/2026", births=["05/03/2026"]
+    )
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert "Coleta: 06/03/2026" in result.sanitized_text
+    assert result.review_required is False
+
+
+async def test_birth_date_absent_from_the_pdf_requires_review(
+    fake_openai, two_page_pdf, monkeypatch
+):
+    monkeypatch.setattr(
+        "pypdf.PageObject.extract_text", lambda _, **kw: "Nascimento: 01/02/1930"
+    )
+    fake_openai[1].update(text="Nascimento: 01/02/1980", births=["01/02/1980"])
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert result.review_required is True
+
+
+async def test_rotated_text_of_the_pdf_is_compared(fake_openai, tmp_path):
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=400, height=400)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+            NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+    )
+    content = DecodedStreamObject()
+    content.set_data(
+        b"BT /F1 12 Tf 40 300 Td (Hb 13,5 g/dL) Tj ET "
+        b"BT /F1 12 Tf 0 1 -1 0 300 100 Tm (Glicose 310 mg/dL) Tj ET"
+    )
+    page[NameObject("/Contents")] = writer._add_object(content)
+    writer.write(tmp_path / "girado.pdf")
+    fake_openai[1]["text"] = "Hb 13,5 g/dL"
+
+    result = await OpenAIOCRExtractor().extract_and_sanitize(tmp_path / "girado.pdf")
+
+    assert result.unverified_numbers == ["310"]
+    assert result.review_required is True

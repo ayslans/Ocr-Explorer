@@ -16,6 +16,7 @@ from app.verification import (
     find_divergent_numbers,
     find_missing_numbers,
     find_unconfirmed_lines,
+    has_omission,
 )
 
 TRANSCRIPTION_INSTRUCTIONS = (
@@ -56,7 +57,10 @@ def _read_pdf(pdf_path: Path) -> list[str]:
     pages = PdfReader(pdf_path).pages
     try:
         # Layout mode keeps each exam, value and unit on the same line
-        texts = [page.extract_text(extraction_mode="layout") for page in pages]
+        texts = [
+            page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
+            for page in pages
+        ]
         # Wide gaps separate columns, except between a label and its value
         return [re.sub(r"(?<=[^\s:]) {3,}", " | ", text) for text in texts]
     except Exception:  # noqa: BLE001 - only the number check depends on this text
@@ -234,7 +238,9 @@ class OpenAIOCRExtractor:
         def protect(text: str) -> str:
             sanitized, _ = sanitize_extracted_data(text, *personal_data)
             _, _, id_numbers, birth_dates = personal_data
-            return protect_misread(sanitized, id_numbers + birth_dates)
+            return protect_misread(
+                sanitized, id_numbers + birth_dates, visible=sanitized_text
+            )
 
         # The protected source and the raw transcription keep personal numbers off the list
         reference = sanitized_source = protect(source_text)
@@ -256,17 +262,23 @@ class OpenAIOCRExtractor:
             else None
         )
         # Redacted dates look the same in both texts, even when they differ
-        births = [
+        births, *second_births = [
             {re.sub(r"\D", "", date) for date in reading.birth_dates}
             for reading in readings
         ]
+        source_digits = re.sub(r"\D", "", source_text)
+        births_differ = (
+            births != second_births[0]
+            if second_births
+            else any(date not in source_digits for date in births)
+        )
         review_required = bool(
             verification_method is None
             or unverified_numbers
             or unverified_lines
             or "ILEGÍVEL" in raw_text.upper()
-            or find_unconfirmed_lines(reference, sanitized_text)
-            or births[0] != births[-1]
+            or has_omission(reference, sanitized_text)
+            or births_differ
         )
 
         ISOMetricsTracker.record_pii(count=replacement_count)

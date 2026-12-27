@@ -328,3 +328,70 @@ def test_misread_document_is_protected():
     assert "PSEUDO_" in result
     assert "99.999.999-9" in result
     assert "05/03/2026" in result
+
+
+@pytest.mark.parametrize(
+    ("text", "names", "kept"),
+    [
+        (
+            "| Paciente | Ana Lima |\n|---|---|\n| RG | 1234567 |\n"
+            "| Nascimento | 01/02/1980 |\n| Hemoglobina Glicada | 5,7 % |",
+            ["Ana Lima"],
+            ["Nascimento", "Hemoglobina Glicada", "5,7 %"],
+        ),
+        (
+            "| Exame | Paciente | Controle |\n|---|---|---|\n"
+            "| HIV | Não Reagente | Reagente |\n\nHIV Não Reagente",
+            [],
+            ["| HIV | Não Reagente | Reagente |", "\nHIV Não Reagente"],
+        ),
+        (
+            "| Médico | CPF |\n|---|---|\n| Não Informado | - |\n\n"
+            "Alergias: Não Informado",
+            [],
+            ["Alergias: Não Informado"],
+        ),
+    ],
+    ids=["vertical", "resultado", "sem valor"],
+)
+def test_tables_keep_labels_and_results(text, names, kept):
+    result, _ = sanitize_extracted_data(text, names)
+    assert [part for part in kept if part not in result] == []
+    assert "1980" not in result
+
+
+def test_placeholder_row_does_not_end_the_table_protection():
+    text = "| Paciente | RG |\n|---|---|\n| - | - |\n| Ana Lima | 1234567 |"
+    result, _ = sanitize_extracted_data(text)
+    assert "Ana" not in result
+    assert "1234567" not in result
+
+
+def test_title_in_a_table_cell_keeps_the_pseudonym():
+    text = "| Médico | Paciente |\n|---|---|\n| Dr. Carlos Lima | Ana Sá |"
+    result, _ = sanitize_extracted_data(text)
+    assert generate_pseudonym("Carlos Lima") in result
+
+
+def test_patient_with_a_metal_surname_is_protected_in_tables():
+    text = "| Prata | 80 µg/dL |"
+    assert "Prata" not in sanitize_extracted_data(text, ["Prata"])[0]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "Av. Contorno, Quadra 5 G Lote 10, Goiânia",
+        "Rua das Flores, 120 Bloco 2 U Centro",
+        "Rua X, Contagem 100 MG",
+    ],
+)
+def test_address_parts_are_not_taken_for_units(address):
+    result, _ = sanitize_extracted_data(f"Endereço: {address}")
+    assert result == "Endereço: [ADDRESS_REDACTED]"
+
+
+def test_misread_protection_spares_visible_dates_and_odd_digits():
+    text = "Coleta: 06/03/2026"
+    assert protect_misread(text, ["05/03/2026"], visible=text) == text
+    assert protect_misread("1234567 x", ["123456²"]) == "1234567 x"

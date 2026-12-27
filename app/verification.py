@@ -3,10 +3,13 @@ import unicodedata
 from collections import Counter
 
 NUMBER_PATTERN = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*")
-# A sign counts only where it changes the result, as in blood type "A-"
+# A sign counts only where it changes the result: blood type "A-" or T-score "-2,5"
 TOKEN_PATTERN = re.compile(
-    r"pseudo_\w+|\d+(?:[.,]\d+)*|[^\W\d_]+|[%<>≤≥+]|(?<=[^\W\d_])-(?!\w)"
+    r"pseudo_\w+|\d+(?:[.,]\d+)*|[^\W\d_]+|[%<>≤≥+]"
+    r"|(?<=[^\W\d_])-(?!\w)|(?<![^\s|(])-(?=\d)"
 )
+# Inside a word, even when it is split at the end of a line
+HYPHEN_PATTERN = re.compile(r"(?<=[^\W\d_]{2})-(?:[ \t]*\n[ \t]*)?(?=[^\W\d_])")
 
 
 def _canonical(number: str) -> str:
@@ -42,26 +45,25 @@ def find_divergent_numbers(first: str, second: str) -> list[str]:
     return list(dict.fromkeys(surplus(first, second) + surplus(second, first)))
 
 
-def _tokens(line: str) -> Counter[str]:
-    normalized = unicodedata.normalize("NFKC", line).casefold()
-    return Counter(map(_canonical, TOKEN_PATTERN.findall(normalized)))
+def _stream(text: str) -> str:
+    """The words, units and numbers in order, between spaces, without line breaks."""
+    normalized = unicodedata.normalize("NFKC", text).replace("−", "-").casefold()
+    joined = HYPHEN_PATTERN.sub("", normalized)
+    return f" {' '.join(map(_canonical, TOKEN_PATTERN.findall(joined)))} "
 
 
 def find_unconfirmed_lines(text: str, reference: str) -> list[str]:
     """
-    Lists the lines whose words, units and numbers no reference line has together.
-    A paragraph may span several whole reference lines.
+    Lists the lines whose words, units and numbers the reference lacks in sequence.
+    Line breaks are ignored, as a paragraph may be wrapped in only one of the texts.
     """
-    references = [tokens for tokens in map(_tokens, reference.splitlines()) if tokens]
-    unconfirmed = []
-    for line in text.splitlines():
-        tokens = _tokens(line)
-        if any(tokens <= other for other in references):
-            continue
-        rest = tokens
-        for other in references:
-            if other <= rest:
-                rest = rest - other
-        if rest:
-            unconfirmed.append(line.strip())
-    return unconfirmed
+    stream = _stream(reference)
+    lines = dict.fromkeys(line.strip() for line in text.splitlines())
+    return [
+        line for line in lines if _stream(line).strip() and _stream(line) not in stream
+    ]
+
+
+def has_omission(source: str, transcription: str) -> bool:
+    """Checks each column apart, as the transcription may read one after the other."""
+    return bool(find_unconfirmed_lines(source.replace("|", "\n"), transcription))

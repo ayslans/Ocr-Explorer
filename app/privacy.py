@@ -27,10 +27,11 @@ BIRTHDATE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 RG_FORMAT_PATTERN = re.compile(r"(?<![\d.,])\b\d{1,2}\.\d{3}\.\d{3}-[\dXx]\b(?![.,]\d)")
-# A value with a clinical unit: " 80 µg/dL", " | 80 | µg/dL", ": 12 %"
-RESULT = (
-    r"[ \t|:*_]+\d+(?:[.,]\d+)*[ \t|]*"
-    r"(?:(?:[mµμnpf]?g|mcg|[mµμn]?UI?|m?mol|mEq|fL)(?:/\w+)?(?![\w/])|%|mm/h|mm³)"
+VALUE = r"[ \t:*_]+\d+(?:[.,]\d+)*[ \t]*"
+# Case matters, and a bare "G" or "U" is left out: "Quadra 5 G" is an address
+UNIT = (
+    r"(?-i:(?:[mµμnpf]?g|mcg|[mµμn]?UI?)/\w+|m?mol(?:/\w+)?|mEq(?:/\w+)?"
+    r"|mg|mcg|[µμnp]g|fL)(?![\w/])|%|mm/h|mm³"
 )
 # Next "Label:" on the line, unless it is a part of the address
 NEXT_LABEL = (
@@ -39,7 +40,7 @@ NEXT_LABEL = (
     r"[*_ \t]*:)"
     r"(?:(?-i:[A-ZÀ-Þ][\w/.\-]*(?: [a-zà-ÿ]+){0,3})|[^\W\d][\w/.\-]*)[*_ \t]*:"
 )
-NEXT_RESULT = rf"[ \t]+(?-i:[A-ZÀ-Þ][\w/.\-]*(?: [a-zà-ÿ]+){{0,3}}){RESULT}"
+NEXT_RESULT = rf"[ \t]+(?-i:[A-ZÀ-Þ][\w/.\-]*(?: [a-zà-ÿ]+){{0,3}}){VALUE}(?:{UNIT})"
 ADDRESS_PATTERN = re.compile(
     r"\bendere[çc]o\b[*_ \t]*:[*_ \t]*(?=[^\s*_])(?!\[ADDRESS_REDACTED\])"
     rf"((?:(?!{NEXT_LABEL}|{NEXT_RESULT})[^\n|])+)",
@@ -171,11 +172,12 @@ METALS = ("ferro", "cobre", "chumbo", "zinco", "prata")
 
 
 def _name_pattern(words: list[str]) -> re.Pattern[str]:
-    """A surname such as Ferro is also a metal, when a result follows it."""
+    """A surname such as Ferro is a metal in "Ferro 80 µg/dL", outside tables."""
     pattern = _phrase_pattern(words)
     if len(words) > 1 or words[0].lower() not in METALS:
         return pattern
-    return re.compile(rf"{pattern.pattern}(?!(?i:{RESULT}))", pattern.flags)
+    result = rf"{VALUE}(?:[µμ]g|mcg)/dL"
+    return re.compile(rf"{pattern.pattern}(?!{result})", pattern.flags)
 
 
 def _name_rules(
@@ -217,9 +219,13 @@ TABLE_HEADERS = {
     "data de nascimento": 3,
     "dn": 3,
 }
-# Cells such as "N/A", "-" and "[ILEGÍVEL]" are not personal data
-TABLE_CELLS = (r"[^\W\d_][^\d_/\[\]]{2,}", r"[^\[\]]{6,}", r"[^\[\]]*\d[^\[\]]*")
 TABLE_RULE = re.compile(r"[\s|:]*-[\s|:\-]*")
+TITLE = re.compile(r"(?:dra?|sra?)\.? ", re.IGNORECASE)
+# Two or more capitalized words: a single one may be a label or a result
+FULL_NAME = re.compile(
+    r"[A-ZÀ-Þ][\w.'\-]*(?: (?:d[aeo]s?|e|[A-ZÀ-Þ][\w.'\-]*))* [A-ZÀ-Þ][\w.'\-]*"
+)
+NOT_A_NAME = _whole("não|sem|nenhum|reagente|positivo|negativo|normal|ausente|presente")
 
 
 def _cells(line: str) -> list[str]:
@@ -227,21 +233,41 @@ def _cells(line: str) -> list[str]:
     return [cell.strip(" \t*_") for cell in row.split("|")]
 
 
+def _column_kinds(header: list[str]) -> list[int | None]:
+    """Personal data of each column, none if the header is itself a row of data."""
+    kinds = [TABLE_HEADERS.get(cell.lower()) for cell in header]
+    known = [kind is not None for kind in kinds]
+    label_and_value = known == [True, False] * (len(known) // 2)
+    if label_and_value or any(re.search(r"\d{5}", cell) for cell in header):
+        return []
+    # "Paciente" alone may head the column of results, opposed to the control
+    return [None if kind == 0 and sum(known) < 2 else kind for kind in kinds]
+
+
+def _is_personal(kind: int, cell: str) -> bool:
+    if "[" in cell:  # [ILEGÍVEL]
+        return False
+    if kind == 0:
+        return bool(FULL_NAME.fullmatch(cell)) and not NOT_A_NAME.search(cell)
+    return bool(re.search(r"\d", cell)) or (kind == 1 and len(cell) > 15)
+
+
 def _table_personal_data(
     text: str,
 ) -> tuple[list[str], list[str], list[str], list[str]]:
     """Names, addresses, IDs and birth dates of the Markdown table columns."""
     found: tuple[list[str], list[str], list[str], list[str]] = ([], [], [], [])
-    kinds: list[int | None] = []
+    kinds: list[int | None] | None = None  # outside a table
     previous = ""
     for line in text.splitlines():
         if "|" not in line:
-            kinds = []
-        elif TABLE_RULE.fullmatch(line):
-            kinds = [TABLE_HEADERS.get(cell.lower()) for cell in _cells(previous)]
+            kinds = None
+        elif kinds is None and TABLE_RULE.fullmatch(line):
+            kinds = _column_kinds(_cells(previous))
         else:
-            for kind, cell in zip(kinds, _cells(line), strict=False):
-                if kind is not None and re.fullmatch(TABLE_CELLS[min(kind, 2)], cell):
+            for kind, cell in zip(kinds or [], _cells(line), strict=False):
+                cell = TITLE.sub("", cell, count=1) if kind == 0 else cell
+                if kind is not None and _is_personal(kind, cell):
                     found[kind].append(cell)
         previous = line
     return found
@@ -333,21 +359,23 @@ def sanitize_extracted_data(
     return sanitized_text, replacements_count
 
 
-def protect_misread(text: str, values: Iterable[str]) -> str:
+def protect_misread(text: str, values: Iterable[str], visible: str = "") -> str:
     """
     Pseudonymizes numbers one or two digits away from a personal one.
     Only for texts under comparison: an exam date may resemble a birth date.
+    What the visible text already shows is kept, or it would seem to differ.
     """
     for value in values:
-        digits = re.sub(r"\D", "", value)
+        digits = "".join(filter(str.isdecimal, value))
         if len(digits) < 6:
             continue
-        shape = "".join(r"\d" if c.isdigit() else re.escape(c) for c in value.strip())
+        shape = "".join(r"\d" if c.isdecimal() else re.escape(c) for c in value.strip())
 
         def protect(match: re.Match[str], digits: str = digits) -> str:
-            found = re.sub(r"\D", "", match.group())
+            found = "".join(filter(str.isdecimal, match.group()))
             errors = sum(a != b for a, b in zip(found, digits, strict=True))
-            return generate_pseudonym(found) if errors in (1, 2) else match.group()
+            misread = errors in (1, 2) and match.group() not in visible
+            return generate_pseudonym(found) if misread else match.group()
 
         text = re.sub(rf"(?<!\d){shape}(?!\d)", protect, text)
     return text
