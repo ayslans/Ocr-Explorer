@@ -10,6 +10,8 @@ load_dotenv()
 class Config:
     OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
     OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.2-sol")
+    # Compares with the first reading of scanned documents
+    OPENAI_SECOND_MODEL = os.getenv("OPENAI_SECOND_MODEL") or OPENAI_MODEL
 
     # Signs and verifies the JWTs required on every route
     JWT_SECRET = os.getenv("JWT_SECRET", "")

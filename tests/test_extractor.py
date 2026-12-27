@@ -32,6 +32,7 @@ def fake_openai(monkeypatch):
     def fake_api(request: httpx.Request) -> httpx.Response:
         sent.update(json.loads(request.content), path=request.url.path)
         sent["calls"] = sent.get("calls", 0) + 1
+        sent.setdefault("models", []).append(sent["model"])
         second = reply.get("second", {}) if sent["calls"] == 2 else {}
         answer = reply | second
         if "error" in reply:
@@ -307,3 +308,12 @@ async def test_columns_of_the_pdf_do_not_join_the_name(
     assert result.verification_method == "pdf_text"
     assert result.unverified_lines == []
     assert result.review_required is False
+
+
+async def test_second_reading_may_use_another_model(
+    fake_openai, two_page_pdf, monkeypatch
+):
+    assert Config.OPENAI_SECOND_MODEL == Config.OPENAI_MODEL
+    monkeypatch.setattr(Config, "OPENAI_SECOND_MODEL", "gpt-6-luna")
+    await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert sorted(fake_openai[0]["models"]) == ["gpt-6-luna", "gpt-6.2-sol"]

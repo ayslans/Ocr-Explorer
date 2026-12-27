@@ -67,9 +67,11 @@ class OpenAIOCRExtractor:
     def __init__(self):
         self.model = Config.OPENAI_MODEL
 
-    async def _transcribe(self, client: AsyncOpenAI, pdf_base64: str) -> Transcription:
+    async def _transcribe(
+        self, client: AsyncOpenAI, pdf_base64: str, model: str
+    ) -> Transcription:
         response = await client.responses.parse(
-            model=self.model,
+            model=model,
             instructions=TRANSCRIPTION_INSTRUCTIONS,
             text_format=Transcription,
             input=[
@@ -167,10 +169,12 @@ class OpenAIOCRExtractor:
             pdf_bytes = await asyncio.to_thread(pdf_path.read_bytes)
             pdf_base64 = base64.b64encode(pdf_bytes).decode()
             page_texts = await asyncio.to_thread(_read_pdf, pdf_path)
-            count = 1 if all(map(NUMBER_PATTERN.search, page_texts)) else 2
+            models = [self.model]
+            if not all(map(NUMBER_PATTERN.search, page_texts)):
+                models.append(Config.OPENAI_SECOND_MODEL)
             async with AsyncOpenAI(api_key=Config.OPENAI_API_KEY) as client:
                 readings = await asyncio.gather(
-                    *(self._transcribe(client, pdf_base64) for _ in range(count))
+                    *(self._transcribe(client, pdf_base64, model) for model in models)
                 )
 
             latency = time.time() - start_time
