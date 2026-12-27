@@ -2,6 +2,8 @@ import asyncio
 import gc
 import json
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -17,11 +19,37 @@ from app.monitor import log_audit_event
 from scripts.credential_scan import find_exe, scan_all_credentials
 
 MAX_PDF_BYTES = 50_000_000  # OpenAI file input limit
+RETENTION_INTERVAL_SECONDS = 24 * 60 * 60
+
+
+async def retention_loop() -> None:
+    """Enforces data retention at startup and then once per interval."""
+    while True:
+        try:
+            await asyncio.to_thread(enforce_lgpd_retention)
+        except Exception as e:  # noqa: BLE001
+            log_audit_event(
+                user_id="system",
+                action="LGPD_RETENTION_CHECK",
+                resource=str(Config.DATA_DIR),
+                status="FAILED",
+                details=f"Error: {e!s}",
+            )
+        await asyncio.sleep(RETENTION_INTERVAL_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    task = asyncio.create_task(retention_loop())
+    yield
+    task.cancel()
+
 
 app = FastAPI(
     title="OpenAI OCR Extractor API (LGPD & ISO 27004/2016)",
     description="API com suporte a LGPD, auditoria e telemetria de segurança.",
     version="1.0.0",
+    lifespan=lifespan,
     dependencies=[Depends(require_jwt)],
 )
 
@@ -185,12 +213,12 @@ async def health_security_and_quality_check() -> dict[str, Any]:
 def enforce_lgpd_retention(user_id: str = "system"):
     """
     Enforces LGPD data retention policies:
-    Removes raw and sanitized files that exceed DATA_RETENTION_DAYS.
+    Removes input, raw and sanitized files that exceed DATA_RETENTION_DAYS.
     """
     retention_limit = datetime.now(timezone.utc) - timedelta(
         days=Config.DATA_RETENTION_DAYS
     )
-    for folder in ("raw", "sanitized"):
+    for folder in ("input", "raw", "sanitized"):
         _delete_expired_files(Config.DATA_DIR / folder, retention_limit, user_id)
 
 
@@ -314,9 +342,6 @@ async def extract_and_sanitize_pdf(
             )
         except Exception as e:  # noqa: BLE001
             print(f"Failed to delete original PDF: {e}")
-
-        # Perform retention check
-        enforce_lgpd_retention(user_id=user_id)
 
         # Encrypt the payload to protect transit to the overlay .exe application
         payload_data = {

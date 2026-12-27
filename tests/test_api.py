@@ -251,10 +251,10 @@ class TestJwtAuth:
             Config.validate()
 
 
-def test_retention_covers_raw_and_sanitized(tmp_path, monkeypatch):
+def test_retention_covers_every_data_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
     expired = time.time() - (Config.DATA_RETENTION_DAYS + 1) * 86400
-    for folder in ("raw", "sanitized"):
+    for folder in ("input", "raw", "sanitized"):
         (tmp_path / folder).mkdir()
         for name in ("old.txt", "new.txt"):
             (tmp_path / folder / name).write_text("x")
@@ -262,4 +262,19 @@ def test_retention_covers_raw_and_sanitized(tmp_path, monkeypatch):
 
     enforce_lgpd_retention()
 
-    assert sorted(f.name for f in tmp_path.rglob("*.txt")) == ["new.txt", "new.txt"]
+    assert sorted(f.name for f in tmp_path.rglob("*.txt")) == ["new.txt"] * 3
+
+
+def test_retention_runs_on_startup_and_survives_errors(monkeypatch):
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("disco indisponível")
+
+    monkeypatch.setattr("app.main.enforce_lgpd_retention", flaky)
+    monkeypatch.setattr("app.main.RETENTION_INTERVAL_SECONDS", 0.01, raising=False)
+    with TestClient(app):
+        time.sleep(0.3)
+    assert len(calls) >= 2

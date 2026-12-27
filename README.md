@@ -12,7 +12,7 @@ flowchart LR
     B --> C[Transcrição pela OpenAI]
     C --> D[Pseudonimização]
     D --> E[Textos em data/]
-    E --> F[Remoção do PDF e dos textos vencidos]
+    E --> F[Remoção do PDF]
     F --> G[Resposta cifrada com Fernet]
 ```
 
@@ -20,8 +20,9 @@ flowchart LR
 2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown. Transcrições vazias ou interrompidas são recusadas.
 3. Os dados pessoais são tratados conforme a tabela abaixo.
 4. Somente o texto tratado é gravado, em `data/sanitized`, com um identificador único por documento. O PDF é apagado.
-5. Textos mais antigos que `DATA_RETENTION_DAYS` são removidos, inclusive os de versões anteriores em `data/raw`.
-6. O resultado volta cifrado. Cada etapa fica registrada em `logs/audit.log`.
+5. O resultado volta cifrado. Cada etapa fica registrada em `logs/audit.log`.
+
+Ao iniciar e a cada 24 horas, a API remove os arquivos de `data/` mais antigos que `DATA_RETENTION_DAYS`, inclusive os textos de versões anteriores em `data/raw`.
 
 | Dado | Tratamento |
 |---|---|
@@ -160,6 +161,5 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
 - **Transcrição por modelo generalista:** pode haver erros ou omissões. Confira nomes, valores e unidades com o PDF original.
 - **Detecção por padrões:** nomes sem rótulo, endereços, RG e datas de nascimento permanecem no texto. Revise o resultado antes de compartilhá-lo.
-- **Retenção:** a limpeza ocorre a cada chamada bem-sucedida de `/extract`, sem agendamento próprio.
 - **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
 - **Transporte:** a API não oferece HTTPS. Em produção, use um proxy com TLS.
