@@ -145,6 +145,8 @@ class TestExtractRoute:
         assert "sanitized_text" in payload
         assert "pii_occurrences_pseudonymized" in payload
         assert "timestamp" in payload
+        assert payload["unverified_lines"] is None
+        assert payload["review_required"] is True
 
     @pytest.mark.security
     def test_encrypted_payload_not_plaintext(self, client: TestClient, temp_pdf):

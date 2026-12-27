@@ -211,7 +211,9 @@ dados = json.loads(fernet.decrypt(resposta["encrypted_data"]))
 print(dados["sanitized_text"])
 ```
 
-O conteúdo decifrado traz `sanitized_text`, `pii_occurrences_pseudonymized`, `unverified_numbers`, `verification_method` e `timestamp`. O texto tratado também fica em `data/sanitized/<document_id>.txt`.
+O conteúdo decifrado traz `sanitized_text`, `pii_occurrences_pseudonymized`, `review_required`, `unverified_lines`, `unverified_numbers`, `verification_method` e `timestamp`. O texto tratado também fica em `data/sanitized/<document_id>.txt`.
+
+**Se `review_required` for `true`, confira o documento inteiro com o original.** Isso ocorre quando há divergência, omissão, trecho `[ILEGÍVEL]` ou nenhuma conferência. O valor `false` não garante ausência de erro.
 
 O campo `verification_method` informa como os números foram conferidos:
 
@@ -221,7 +223,9 @@ O campo `verification_method` informa como os números foram conferidos:
 | `"second_reading"` | Comparação entre duas transcrições do documento. É menos confiável, pois as duas podem repetir o mesmo erro |
 | `null` | Sem conferência: laudo fictício, usado quando falta `OPENAI_API_KEY` |
 
-O campo `unverified_numbers` lista o que precisa ser conferido no original:
+O campo `unverified_lines` lista as linhas de `sanitized_text` cujas palavras, unidades e números não aparecem juntos no texto do PDF ou na segunda leitura. Uma linha omitida na transcrição não entra na lista, mas ativa `review_required`.
+
+O campo `unverified_numbers` lista os números a conferir no original:
 
 | Valor | Significado |
 |---|---|
@@ -242,7 +246,7 @@ A varredura do Aikido usa o comando `docker`, ausente dentro do contêiner. Para
 ## Limitações conhecidas
 
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
-- **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original. Em documentos digitalizados, a segunda leitura dobra o custo e não detecta um erro repetido nas duas. Em cinco laudos fictícios quase ilegíveis, a lista apontou só 2 dos 5 resultados errados, embora trouxesse alguma divergência em todos. Por isso, se a lista não estiver vazia ou o texto tiver `[ILEGÍVEL]`, confira o documento inteiro, e recuse imagens em que uma pessoa tenha dificuldade de ler os dígitos.
+- **Transcrição por modelo generalista:** pode haver erros ou omissões. A conferência aponta divergências, sem dizer qual versão está certa. Em documentos digitalizados, a segunda leitura dobra o custo e não detecta um erro repetido nas duas. Em cinco laudos fictícios quase ilegíveis, a lista apontou só 2 dos 5 resultados errados, embora trouxesse alguma divergência em todos. Por isso, confira o documento inteiro quando `review_required` for `true` e recuse imagens em que uma pessoa tenha dificuldade de ler os dígitos.
 - **Detecção de dados pessoais:** dados sem rótulo dependem de o modelo reconhecê-los, exceto o RG no formato `12.345.678-9` e as colunas de tabela com cabeçalho `Paciente`, `Médico`, `Endereço`, `RG`, `CPF`, `CNS`, `Cartão SUS` ou `Nascimento`. Um nome de uma só palavra pode coincidir com um termo clínico escrito com inicial maiúscula e ocultá-lo, salvo ferro, cobre, chumbo, zinco e prata seguidos de resultado com unidade. Em `unverified_numbers`, pode aparecer um número pessoal que o modelo transcreveu errado, se diferir do original no formato ou em três dígitos ou mais. Na linha de um endereço com rótulo, um resultado sem dois-pontos e sem unidade (`Glicose 99`) pode ser ocultado. Revise o resultado antes de compartilhá-lo.
 
 <p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
@@ -292,7 +296,7 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 | `app/auth.py` | Validação do token JWT |
 | `app/extractor.py` | Transcrição pela OpenAI |
 | `app/privacy.py` | Detecção e tratamento de dados pessoais |
-| `app/verification.py` | Conferência dos números da transcrição |
+| `app/verification.py` | Conferência da transcrição |
 | `app/crypto.py` | Cifragem Fernet |
 | `app/monitor.py` | Auditoria e indicadores. A contagem de versões antigas, em dobro, é guardada em `logs/iso_metrics.anterior.json` |
 | `app/config.py` | Leitura das variáveis de ambiente |

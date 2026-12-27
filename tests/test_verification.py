@@ -4,7 +4,11 @@ test_verification.py — Conferência dos números da transcrição com o PDF.
 
 import pytest
 
-from app.verification import find_divergent_numbers, find_missing_numbers
+from app.verification import (
+    find_divergent_numbers,
+    find_missing_numbers,
+    find_unconfirmed_lines,
+)
 
 
 @pytest.mark.parametrize(
@@ -33,3 +37,33 @@ def test_find_missing_numbers(source, transcription, expected):
 )
 def test_find_divergent_numbers(first, second, expected):
     assert find_divergent_numbers(first, second) == expected
+
+
+REPORT = (
+    "Sódio 140 mEq/L\nPotássio 4,5 mEq/L\nPaciente refere dor no\npeito desde ontem"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("| **Sódio** | 140 | mEq/L |\n|---|---|---|\n| Potássio | 4.5 | mEq/L |", []),
+        ("Paciente refere dor no peito desde ontem", []),
+        ("Sódio 4,5 mEq/L", ["Sódio 4,5 mEq/L"]),
+        ("Sódio 140 mg/L", ["Sódio 140 mg/L"]),
+        ("Paciente refere dor no leito", ["Paciente refere dor no leito"]),
+    ],
+    ids=["tabela", "parágrafo", "posição", "unidade", "palavra"],
+)
+def test_find_unconfirmed_lines(text, expected):
+    assert find_unconfirmed_lines(text, REPORT) == expected
+
+
+def test_only_decimal_separators_are_equivalent():
+    assert find_unconfirmed_lines("Leucócitos 1,500", "Leucócitos 1.500")
+    assert find_divergent_numbers("Hb 10,1", "Hb 10.1") == []
+
+
+def test_blood_type_sign_is_compared():
+    assert find_unconfirmed_lines("Tipo A-", "Tipo A+") == ["Tipo A-"]
+    assert find_unconfirmed_lines("- Referência 70-99", "Referência 70 - 99") == []
