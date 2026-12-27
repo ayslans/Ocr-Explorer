@@ -1,6 +1,6 @@
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.config import Config
 
@@ -31,7 +31,7 @@ def log_audit_event(
     LGPD & ISO 27004 Audit logging. Logs every security-relevant action.
     """
     event = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "user_id": user_id,
         "action": action,
         "resource": resource,
@@ -52,7 +52,8 @@ class ISOMetricsTracker:
         if Config.ISO_METRICS_PATH.exists():
             try:
                 with open(Config.ISO_METRICS_PATH, "r") as f:
-                    return json.load(f)
+                    metrics: dict = json.load(f)
+                    return metrics
             except json.JSONDecodeError:
                 pass
         return {
@@ -67,7 +68,7 @@ class ISOMetricsTracker:
 
     @staticmethod
     def _write_metrics(metrics: dict):
-        metrics["last_updated"] = datetime.now(timezone.utc).isoformat()
+        metrics["last_updated"] = datetime.now(UTC).isoformat()
         with open(Config.ISO_METRICS_PATH, "w") as f:
             json.dump(metrics, f, indent=4)
 
