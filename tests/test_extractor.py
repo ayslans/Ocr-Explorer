@@ -251,3 +251,15 @@ async def test_every_page_needs_numbers_to_skip_the_second_reading(
     assert fake_openai[0]["calls"] == calls
     assert result.verification_method == method
     assert result.unverified_numbers == []
+
+
+async def test_misread_id_stays_off_the_number_list(
+    fake_openai, two_page_pdf, monkeypatch
+):
+    monkeypatch.setattr(
+        "pypdf.PageObject.extract_text", lambda _, **kw: "Matrícula 2345678 Hb 13,5"
+    )
+    fake_openai[1].update(text="Matrícula 2845678 Hb 13,5", ids=["2845678"])
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert result.unverified_numbers == []
+    assert "2845678" not in result.sanitized_text

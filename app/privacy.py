@@ -331,3 +331,23 @@ def sanitize_extracted_data(
             replacements_count += 1
 
     return sanitized_text, replacements_count
+
+
+def protect_misread(text: str, values: Iterable[str]) -> str:
+    """
+    Pseudonymizes numbers one or two digits away from a personal one.
+    Only for texts under comparison: an exam date may resemble a birth date.
+    """
+    for value in values:
+        digits = re.sub(r"\D", "", value)
+        if len(digits) < 6:
+            continue
+        shape = "".join(r"\d" if c.isdigit() else re.escape(c) for c in value.strip())
+
+        def protect(match: re.Match[str], digits: str = digits) -> str:
+            found = re.sub(r"\D", "", match.group())
+            errors = sum(a != b for a, b in zip(found, digits, strict=True))
+            return generate_pseudonym(found) if errors in (1, 2) else match.group()
+
+        text = re.sub(rf"(?<!\d){shape}(?!\d)", protect, text)
+    return text

@@ -20,6 +20,7 @@ from app.privacy import (
     PATIENT_NAME_PATTERN,
     PHONE_PATTERN,
     generate_pseudonym,
+    protect_misread,
     sanitize_extracted_data,
 )
 
@@ -312,3 +313,18 @@ def test_result_with_unit_on_the_address_line_is_kept():
     text = "Endereço: Rua X, 10 Colesterol total 180 mg/dL"
     result, _ = sanitize_extracted_data(text)
     assert result == "Endereço: [ADDRESS_REDACTED] Colesterol total 180 mg/dL"
+
+
+def test_table_placeholders_are_not_personal_data():
+    text = "| Paciente | RG | Obs |\n|---|---|---|\n| N/A | - | [ILEGÍVEL] |\n"
+    text += "| [ILEGÍVEL] | [ILEGÍVEL] | N/A |"
+    assert sanitize_extracted_data(text) == (text, 0)
+
+
+def test_misread_document_is_protected():
+    text = "23.456.789-1 e 99.999.999-9, coleta 05/03/2026"
+    result = protect_misread(text, ["28.456.789-1", "01/02/1980"])
+    assert "23.456" not in result
+    assert "PSEUDO_" in result
+    assert "99.999.999-9" in result
+    assert "05/03/2026" in result

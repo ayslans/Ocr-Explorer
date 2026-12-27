@@ -205,7 +205,7 @@ class OpenAIOCRExtractor:
         """
         Executes both extraction and LGPD-compliant sanitization asynchronously.
         """
-        from app.privacy import sanitize_extracted_data
+        from app.privacy import protect_misread, sanitize_extracted_data
 
         readings, source_text = await self.extract_text_from_pdf(
             pdf_path, user_id=user_id
@@ -219,16 +219,21 @@ class OpenAIOCRExtractor:
         sanitized_text, replacement_count = sanitize_extracted_data(
             raw_text, *personal_data
         )
-        # The sanitized source and the raw transcription keep personal numbers off the list
-        sanitized_source, _ = sanitize_extracted_data(source_text, *personal_data)
+
+        def protect(text: str) -> str:
+            sanitized, _ = sanitize_extracted_data(text, *personal_data)
+            _, _, id_numbers, birth_dates = personal_data
+            return protect_misread(sanitized, id_numbers + birth_dates)
+
+        # The protected source and the raw transcription keep personal numbers off the list
+        sanitized_source = protect(source_text)
         unverified_numbers = find_missing_numbers(sanitized_source, raw_text)
         verification_method = None if unverified_numbers is None else "pdf_text"
 
         if len(readings) > 1:
-            sanitized_second, _ = sanitize_extracted_data(
-                readings[1].markdown, *personal_data
+            divergent = find_divergent_numbers(
+                sanitized_text, protect(readings[1].markdown)
             )
-            divergent = find_divergent_numbers(sanitized_text, sanitized_second)
             unverified_numbers = list(
                 dict.fromkeys([*(unverified_numbers or []), *divergent])
             )
