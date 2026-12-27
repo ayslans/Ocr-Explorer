@@ -39,7 +39,7 @@ Confirme antes da execução:
 
 - Trabalhar na WSL, em `~/projetos/ocr-explorer`, numa branch criada a partir de `origin/main`. Nunca gravar no disco D:, que está com defeito.
 - Python 3.11. Nenhuma dependência nova em `requirements.txt`.
-- Preparar uma vez: `uv venv --python 3.11 .venv && uv pip install -r requirements.txt httpx`. Os comandos abaixo supõem o `.venv` ativo.
+- Preparar uma vez: `uv venv --python 3.11 .venv && uv pip install -r requirements.txt`. Os comandos abaixo supõem o `.venv` ativo.
 - Dados pessoais nunca aparecem em `logs/audit.log` nem em mensagens de erro.
 - README em português, sem travessão. Cada tarefa atualiza o README e remove a limitação que resolveu.
 - Antes de cada commit: `black app tests scripts && python -m pytest -q --no-cov && python -m scripts.credential_scan`. Esperado: todos os testes passam e `[STATUS GLOBAL] CLEAN`.

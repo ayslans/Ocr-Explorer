@@ -5,7 +5,7 @@ test_extractor.py — Transcrição pelo SDK real da OpenAI, com a rede simulada
 import base64
 import json
 
-import httpx
+import httpx2 as httpx
 import pytest
 from openai import AsyncOpenAI
 from pypdf import PdfWriter
