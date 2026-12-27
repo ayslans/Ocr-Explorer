@@ -14,6 +14,7 @@ transitórios.
 """
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -33,13 +34,13 @@ EXCLUDE_DIRS = {
 }
 
 
-def _find_exe(name: str, workspace: Path) -> str:
-    """Localiza o executável dentro do venv (Windows ou Linux)."""
+def find_exe(name: str, workspace: Path) -> str:
+    """Localiza o executável no .venv ou, sem ele (ex.: Docker), no PATH."""
     if sys.platform == "win32":
         exe = workspace / ".venv" / "Scripts" / f"{name}.exe"
     else:
         exe = workspace / ".venv" / "bin" / name
-    return str(exe)
+    return str(exe) if exe.exists() else shutil.which(name) or name
 
 
 # ---------------------------------------------------------------------------
@@ -56,7 +57,7 @@ def run_bandit(workspace: Path) -> dict[str, Any]:
     Varre todo o workspace, pulando diretórios descartáveis.
     Saída em JSON para parseamento estruturado.
     """
-    bandit_exe = _find_exe("bandit", workspace)
+    bandit_exe = find_exe("bandit", workspace)
 
     # Construir lista de exclusões
     exclude_paths = ",".join(
@@ -140,7 +141,7 @@ def run_detect_secrets(workspace: Path) -> dict[str, Any]:
     A varredura inclui qualquer tipo de arquivo (YAML, Dockerfile, .env.example,
     scripts shell, JSON, etc.), pulando diretórios descartáveis.
     """
-    detect_exe = _find_exe("detect-secrets", workspace)
+    detect_exe = find_exe("detect-secrets", workspace)
 
     # Construir filtros de exclusão
     exclude_args = []

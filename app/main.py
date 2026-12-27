@@ -3,21 +3,23 @@ import gc
 import json
 import os
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 
+from app.auth import require_jwt
 from app.config import Config
 from app.crypto import CryptoEngine
-from app.extractor import MistralOCRExtractor
+from app.extractor import OpenAIOCRExtractor
 from app.monitor import log_audit_event
-from scripts.credential_scan import scan_all_credentials
+from scripts.credential_scan import find_exe, scan_all_credentials
 
 app = FastAPI(
-    title="Mistral OCR Extractor API (LGPD & ISO 27004/2016)",
+    title="OpenAI OCR Extractor API (LGPD & ISO 27004/2016)",
     description="API com suporte a LGPD, auditoria e telemetria de segurança.",
     version="1.0.0",
+    dependencies=[Depends(require_jwt)],
 )
 
 
@@ -60,21 +62,11 @@ async def health_security_and_quality_check() -> dict[str, Any]:
     """
     workspace = Path(__file__).resolve().parents[1]
 
-    # Determine the python/scripts binaries in .venv
-    if os.name == "nt":
-        venv_bin = workspace / ".venv" / "Scripts"
-        black_exe = str(venv_bin / "black.exe")
-        ruff_exe = str(venv_bin / "ruff.exe")
-        vulture_exe = str(venv_bin / "vulture.exe")
-        mypy_exe = str(venv_bin / "mypy.exe")
-        pytest_exe = str(venv_bin / "pytest.exe")
-    else:
-        venv_bin = workspace / ".venv" / "bin"
-        black_exe = str(venv_bin / "black")
-        ruff_exe = str(venv_bin / "ruff")
-        vulture_exe = str(venv_bin / "vulture")
-        mypy_exe = str(venv_bin / "mypy")
-        pytest_exe = str(venv_bin / "pytest")
+    black_exe = find_exe("black", workspace)
+    ruff_exe = find_exe("ruff", workspace)
+    vulture_exe = find_exe("vulture", workspace)
+    mypy_exe = find_exe("mypy", workspace)
+    pytest_exe = find_exe("pytest", workspace)
 
     app_dir = str(workspace / "app")
     tests_dir = str(workspace / "tests")
@@ -85,6 +77,7 @@ async def health_security_and_quality_check() -> dict[str, Any]:
     # 1. Aikido Security Scan Check
     aikido_api_key = os.getenv("AIKIDO_API_KEY", "")
     aikido_status = {}
+    # pragma: allowlist nextline secret
     if not aikido_api_key or aikido_api_key == "your_aikido_api_key_here":
         aikido_status = {
             "status": "SKIPPED",
@@ -189,26 +182,29 @@ async def health_security_and_quality_check() -> dict[str, Any]:
 def enforce_lgpd_retention(user_id: str = "system"):
     """
     Enforces LGPD data retention policies:
-    Removes files from the raw folder that exceed DATA_RETENTION_DAYS.
+    Removes raw and sanitized files that exceed DATA_RETENTION_DAYS.
     """
     retention_limit = datetime.now(timezone.utc) - timedelta(
         days=Config.DATA_RETENTION_DAYS
     )
-    raw_dir = Config.DATA_DIR / "raw"
+    for folder in ("raw", "sanitized"):
+        _delete_expired_files(Config.DATA_DIR / folder, retention_limit, user_id)
 
-    if not raw_dir.exists():
+
+def _delete_expired_files(directory: Path, retention_limit: datetime, user_id: str):
+    if not directory.exists():
         return
 
     log_audit_event(
         user_id=user_id,
         action="LGPD_RETENTION_CHECK",
-        resource=str(raw_dir),
+        resource=str(directory),
         status="STARTED",
         details=f"Checking files older than {Config.DATA_RETENTION_DAYS} days",
     )
 
     deleted_count = 0
-    for file_path in raw_dir.glob("*"):
+    for file_path in directory.glob("*"):
         if file_path.is_file():
             file_mtime = datetime.fromtimestamp(
                 file_path.stat().st_mtime, tz=timezone.utc
@@ -236,7 +232,7 @@ def enforce_lgpd_retention(user_id: str = "system"):
     log_audit_event(
         user_id=user_id,
         action="LGPD_RETENTION_CHECK",
-        resource=str(raw_dir),
+        resource=str(directory),
         status="SUCCESS",
         details=f"Retention check complete. Deleted {deleted_count} files.",
     )
@@ -245,18 +241,18 @@ def enforce_lgpd_retention(user_id: str = "system"):
 @app.post("/extract")
 async def extract_and_sanitize_pdf(
     file: UploadFile = File(...),  # noqa: B008
-    user_id: str = Query(
-        "doctor_user", description="Identificador do operador para auditoria LGPD"
-    ),
+    user_id: str = Depends(require_jwt),
 ) -> dict[str, Any]:
     """
-    Realiza a extração OCR assíncrona usando Mistral e aplica a pseudonimização LGPD.
+    Realiza a extração OCR assíncrona usando a OpenAI e aplica a pseudonimização LGPD.
     Mede a latência e atualiza os indicadores para fins da ISO 27004/2016.
     """
-    if not file.filename:
+    # Drop any client-sent folder; PureWindowsPath splits on both "/" and "\\"
+    filename = PureWindowsPath(file.filename or "").name
+    if not filename:
         raise HTTPException(status_code=400, detail="Arquivo sem nome não é permitido.")
 
-    if not file.filename.endswith(".pdf"):
+    if not filename.endswith(".pdf"):
         raise HTTPException(
             status_code=400, detail="Apenas arquivos PDF são permitidos."
         )
@@ -271,7 +267,7 @@ async def extract_and_sanitize_pdf(
     sanitized_output_dir.mkdir(parents=True, exist_ok=True)
 
     # Save incoming PDF temporarily
-    pdf_path = input_dir / file.filename
+    pdf_path = input_dir / filename
     try:
         content = await file.read()
         await asyncio.to_thread(_save_binary_file, pdf_path, content)
@@ -283,7 +279,7 @@ async def extract_and_sanitize_pdf(
         )
 
     try:
-        extractor = MistralOCRExtractor()
+        extractor = OpenAIOCRExtractor()
         raw_text, sanitized_text, replaced_pii = await extractor.extract_and_sanitize(
             pdf_path=pdf_path, user_id=user_id
         )
@@ -347,14 +343,14 @@ async def extract_and_sanitize_pdf(
         log_audit_event(
             user_id=user_id,
             action="SECURE_TRANSIT_ENCRYPTION",
-            resource=file.filename,
+            resource=filename,
             status="SUCCESS",
             details="Encrypted extraction payload using Config.CRYPTO_KEY for secure transit to overlay .exe",
         )
 
         return {
             "status": "SUCCESS",
-            "filename": file.filename,
+            "filename": filename,
             "encrypted_data": encrypted_payload,
             "encryption_protocol": "Fernet Symmetric Encryption (AES-128-CBC / HMAC-SHA256)",
         }

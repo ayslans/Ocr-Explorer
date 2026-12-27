@@ -8,8 +8,11 @@ load_dotenv()
 
 
 class Config:
-    MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
-    MISTRAL_MODEL = os.getenv("MISTRAL_MODEL", "mistral-ocr-latest")
+    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+    OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.2-sol")
+
+    # Signs and verifies the JWTs required on every route
+    JWT_SECRET = os.getenv("JWT_SECRET", "")
 
     # LGPD settings
     ANONYMIZATION_SALT = os.getenv("ANONYMIZATION_SALT", "default_salt_needs_change")
@@ -28,24 +31,27 @@ class Config:
 
         CRYPTO_KEY = CryptoEngine.generate_key()
         os.environ["CRYPTO_KEY"] = CRYPTO_KEY
+        print(
+            "[WARNING] CRYPTO_KEY is not set: using a temporary key, so clients cannot decrypt /extract responses!"
+        )
 
     @classmethod
     def validate(cls):
         # Validate critical configs
-        if (
-            not cls.MISTRAL_API_KEY
-            or cls.MISTRAL_API_KEY == "your_mistral_api_key_here"
+        if len(cls.JWT_SECRET) < 32:
+            raise RuntimeError("JWT_SECRET must be set with at least 32 characters")
+        # pragma: allowlist nextline secret
+        if not cls.OPENAI_API_KEY or cls.OPENAI_API_KEY == "your_openai_api_key_here":
+            print(
+                "[WARNING] OPENAI_API_KEY is not set or is using the default placeholder!"
+            )
+        if cls.ANONYMIZATION_SALT in (
+            "",
+            "default_salt_needs_change",
+            "lgpd_deterministic_salt_change_me_12345",
         ):
             print(
-                "[WARNING] MISTRAL_API_KEY is not set or is using the default placeholder!"
-            )
-        if cls.ANONYMIZATION_SALT == "lgpd_deterministic_salt_change_me_12345":
-            print(
                 "[WARNING] ANONYMIZATION_SALT is using the default placeholder! Please change it for production security."
-            )
-        if not os.getenv("CRYPTO_KEY"):
-            print(
-                f"[INFO] CRYPTO_KEY não foi configurada. Gerada chave dinâmica de trânsito: {cls.CRYPTO_KEY}"
             )
 
         # Ensure log and data directories exist

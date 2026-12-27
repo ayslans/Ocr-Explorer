@@ -1,0 +1,165 @@
+# Ocr-Explorer
+
+API em FastAPI que extrai o texto de documentos médicos em PDF com um modelo da OpenAI, protege os dados pessoais encontrados e devolve o resultado cifrado.
+
+O projeto foi desenhado com a LGPD e a ISO/IEC 27004:2016 como referências: pseudonimização, retenção limitada, trilha de auditoria e indicadores. Isso não equivale a uma certificação de conformidade.
+
+## Como funciona
+
+```mermaid
+flowchart LR
+    A[PDF em POST /extract] --> B[Autenticação JWT e validação]
+    B --> C[Transcrição pela OpenAI]
+    C --> D[Pseudonimização]
+    D --> E[Textos em data/]
+    E --> F[Remoção do PDF e dos textos vencidos]
+    F --> G[Resposta cifrada com Fernet]
+```
+
+1. A API confere o token JWT, a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
+2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown. Transcrições vazias ou interrompidas são recusadas.
+3. Os dados pessoais são tratados conforme a tabela abaixo.
+4. O texto original vai para `data/raw` e o tratado para `data/sanitized`. O PDF é apagado.
+5. Textos mais antigos que `DATA_RETENTION_DAYS` são removidos das duas pastas.
+6. O resultado volta cifrado. Cada etapa fica registrada em `logs/audit.log`.
+
+| Dado | Tratamento |
+|---|---|
+| CPF | Pseudônimo `PSEUDO_…`, igual para o mesmo valor e o mesmo salt |
+| Nome após rótulos como `Paciente:` e `Médico Solicitante:` | Pseudônimo `PSEUDO_…` |
+| E-mail | `[EMAIL_REDACTED]` |
+| Telefone | `[TELEPHONE_REDACTED]` |
+
+## Como rodar
+
+Copie `.env.example` para `.env` e preencha os valores. `JWT_SECRET` é obrigatório: sem ele, a API não inicia. Sem `OPENAI_API_KEY`, a API responde com um laudo fictício, útil para testar o fluxo.
+
+**Docker**
+
+```bash
+docker compose up -d --build
+```
+
+**Python 3.11 ou superior**
+
+```bash
+python -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --port 8000
+```
+
+No Windows, `start_app.ps1` tenta o Docker e, se ele não estiver disponível, usa o Python.
+
+A API fica em `http://localhost:8000` e a documentação interativa em `http://localhost:8000/docs`.
+
+## Configuração
+
+| Variável | Função | Se ficar vazia |
+|---|---|---|
+| `JWT_SECRET` | Assina os tokens de acesso (mínimo de 32 caracteres) | A API não inicia |
+| `OPENAI_API_KEY` | Transcrição dos PDFs | Laudo fictício |
+| `OPENAI_MODEL` | Modelo usado na transcrição | Informe um modelo; o padrão é `gpt-6.2-sol` |
+| `CRYPTO_KEY` | Chave Fernet da resposta | Chave temporária, e o cliente não decifra a resposta |
+| `ANONYMIZATION_SALT` | Segredo dos pseudônimos | Pseudônimos previsíveis |
+| `AIKIDO_API_KEY` | Varredura da imagem Docker | Etapa ignorada |
+
+Para as demais variáveis, mantenha os valores do `.env.example`. A aplicação avisa na inicialização quando falta `OPENAI_API_KEY`, `CRYPTO_KEY` ou `ANONYMIZATION_SALT`.
+
+Para gerar os segredos:
+
+```bash
+# CRYPTO_KEY
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# JWT_SECRET e ANONYMIZATION_SALT (um valor para cada)
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+## Autenticação
+
+Todas as rotas exigem um token JWT no cabeçalho `Authorization: Bearer`. Emita um token por operador, no computador que tem o `.env`:
+
+```bash
+python scripts/create_token.py ana               # válido por 8 horas
+python scripts/create_token.py ana --hours 720   # válido por 30 dias
+```
+
+No Docker: `docker compose exec ocr_extractor python scripts/create_token.py ana`.
+
+O nome informado identifica o operador na auditoria. Tokens ausentes, inválidos ou expirados recebem `401`. Guarde o `JWT_SECRET` apenas no servidor e entregue aos clientes somente o token.
+
+## Endpoints
+
+### `POST /extract`
+
+Recebe o PDF no campo `file`.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -F "file=@laudo.pdf" \
+  http://localhost:8000/extract -o resposta.json
+```
+
+```json
+{
+  "status": "SUCCESS",
+  "filename": "laudo.pdf",
+  "encrypted_data": "gAAAAA...",
+  "encryption_protocol": "Fernet Symmetric Encryption (AES-128-CBC / HMAC-SHA256)"
+}
+```
+
+Para ler o conteúdo, use a mesma `CRYPTO_KEY` do servidor:
+
+```python
+import json, os
+from cryptography.fernet import Fernet
+
+resposta = json.load(open("resposta.json"))
+fernet = Fernet(os.environ["CRYPTO_KEY"])
+dados = json.loads(fernet.decrypt(resposta["encrypted_data"]))
+print(dados["sanitized_text"])
+```
+
+O conteúdo decifrado traz `raw_text` (texto original), `sanitized_text`, `pii_occurrences_pseudonymized` e `timestamp`.
+
+### `GET /quality`
+
+Executa Bandit, detect-secrets, Black, Ruff, Vulture, Mypy e a suíte de testes sobre o próprio projeto e devolve um relatório. Leva alguns segundos, portanto não serve como verificação de disponibilidade frequente.
+
+A varredura do Aikido usa o comando `docker`, ausente dentro do contêiner. Nesse caso, rode `python scripts/security_scan.py` na máquina hospedeira.
+
+## Desenvolvimento
+
+```bash
+python -m pytest                    # testes, com cobertura mínima de 60%
+python -m scripts.quality_check     # todas as verificações; Black e Ruff alteram arquivos
+python scripts/debug_server.py      # servidor com depurador na porta 5678
+```
+
+Os testes usam uma pasta temporária e não chamam a OpenAI.
+
+| Caminho | Conteúdo |
+|---|---|
+| `app/main.py` | Rotas e retenção |
+| `app/auth.py` | Validação do token JWT |
+| `app/extractor.py` | Transcrição pela OpenAI |
+| `app/privacy.py` | Detecção e tratamento de dados pessoais |
+| `app/crypto.py` | Cifragem Fernet |
+| `app/monitor.py` | Auditoria e indicadores |
+| `app/config.py` | Leitura das variáveis de ambiente |
+| `scripts/` | Emissão de tokens, verificações de qualidade e segurança, depuração |
+| `tests/` | Testes automatizados |
+
+## Limitações conhecidas
+
+- **Revogação de tokens:** um token vale até expirar. Para invalidar todos de uma vez, troque o `JWT_SECRET`. Prefira validades curtas.
+- **Documentação aberta:** `/docs` e `/openapi.json` descrevem a API sem exigir token.
+- **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
+- **Transcrição por modelo generalista:** pode haver erros ou omissões. Confira nomes, valores e unidades com o PDF original.
+- **Tamanho:** a OpenAI aceita arquivos de até 50 MB.
+- **Detecção por padrões:** nomes sem rótulo, endereços, RG e datas de nascimento permanecem no texto. Revise o resultado antes de compartilhá-lo.
+- **Texto original:** fica sem cifragem em `data/raw` até o fim da retenção e também integra a resposta cifrada.
+- **Retenção:** a limpeza ocorre a cada chamada bem-sucedida de `/extract`, sem agendamento próprio.
+- **Arquivos com o mesmo nome:** o envio mais recente substitui os textos do anterior. Evite envios simultâneos com nomes iguais.
+- **Indicadores:** `total_files_processed` conta cada extração duas vezes, o que também reduz a latência média pela metade.
+- **Transporte:** a API não oferece HTTPS. Em produção, use um proxy com TLS.
