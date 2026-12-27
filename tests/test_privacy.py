@@ -152,6 +152,8 @@ class TestSanitizeExtractedData:
             ("Endereço: Rua A, 10, Centro", r"Endereço: \[ADDRESS_REDACTED\]"),
             ("CEP 60160-230", r"CEP \[ADDRESS_REDACTED\]"),
             ("CEP: 60.160-230", r"CEP: \[ADDRESS_REDACTED\]"),
+            ("| 60.160-230 |", r"\| \[ADDRESS_REDACTED\] \|"),
+            ("Telefone: (85) 98888-7777", r"Telefone: \[TELEPHONE_REDACTED\]"),
             ("CEP: 60160230", r"CEP: \[ADDRESS_REDACTED\]"),
             ("RG: MG-12.345.678", r"RG: PSEUDO_\w{16}"),
             ("Registro Geral: 12.345.678-9", r"Registro Geral: PSEUDO_\w{16}"),
@@ -174,6 +176,7 @@ class TestSanitizeExtractedData:
             "Hemoglobina: 13,5 g/dL",
             "Leucócitos 7.200 /mm3 (4.000-11.000)",
             "CRM: 12345-SP",
+            "Plaquetas (15.000-400.000) e (15000-400.000)",
             "Leucócitos: 120 1300 1400 1500",
             "Plaquetas: 700 0000 0000 0006",
         ],
@@ -247,14 +250,22 @@ class TestSanitizeExtractedData:
         pseudonym = generate_pseudonym("Ana Paula Lima")
         assert sanitized == f"{pseudonym} e {pseudonym}"
 
-    def test_listed_name_is_not_taken_for_a_longer_one(self):
+    @pytest.mark.parametrize("short", ["Marina Fonseca", "MARINA T. FONSECA"])
+    def test_listed_short_name_shares_the_pseudonym(self, short):
         sanitized, _ = sanitize_extracted_data(
-            "José Lima, filho de José Carlos Lima", ["José Carlos Lima", "José Lima"]
+            f"Marina Teste Fonseca e {short}",
+            [short, "Marina Teste Fonseca", "MARINA TESTE FONSECA"],
         )
-        assert sanitized == (
-            f"{generate_pseudonym('José Lima')}, "
-            f"filho de {generate_pseudonym('José Carlos Lima')}"
+        pseudonym = generate_pseudonym("Marina Teste Fonseca")
+        assert sanitized == f"{pseudonym} e {pseudonym}"
+
+    @pytest.mark.parametrize("listed", [["José Lima"], []])
+    def test_short_name_of_two_people_keeps_its_own_pseudonym(self, listed):
+        people = ["José Carlos Lima", "José Pedro Lima"]
+        sanitized, _ = sanitize_extracted_data(
+            "José Lima, José Carlos Lima, José Pedro Lima", people + listed
         )
+        assert sanitized == ", ".join(map(generate_pseudonym, ["José Lima", *people]))
 
     def test_single_word_names_spare_clinical_words(self):
         sanitized, _ = sanitize_extracted_data(

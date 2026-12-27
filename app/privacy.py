@@ -7,7 +7,7 @@ from app.config import Config
 # Regex patterns for Brazilian PII
 CPF_PATTERN = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b")
-PHONE_PATTERN = re.compile(r"\b\(?\d{2}\)?\s?\d{4,5}-?\d{4}\b")
+PHONE_PATTERN = re.compile(r"(?:\(|\b)\d{2}\)?\s?\d{4,5}-?\d{4}\b")
 CNS_PATTERN = re.compile(r"\b\d{3}[ .]?\d{4}[ .]?\d{4}[ .]?\d{4}\b")
 LABELLED_CNS_PATTERN = re.compile(
     r"\b(?:CNS|cart[ãa]o\s+(?:do\s+)?SUS|cart[ãa]o\s+nacional\s+de\s+sa[úu]de)\b"
@@ -41,7 +41,9 @@ ADDRESS_PATTERN = re.compile(
 LABELLED_CEP_PATTERN = re.compile(
     r"\bCEP\b[^\w\n]{0,6}(\d{2}\.?\d{3}-?\d{3})\b", re.IGNORECASE
 )
-CEP_PATTERN = re.compile(r"\b\d{5}-\d{3}\b")
+CEP_PATTERN = re.compile(  # never part of a range such as 15.000-400.000
+    r"(?<![\d.,])\b\d{2}\.?\d{3}-\d{3}\b(?![.,]\d)"
+)
 
 # Standard name indicator in medical summaries
 # e.g., "Nome do Paciente: João da Silva", "Paciente: Maria Souza"
@@ -148,30 +150,37 @@ def _phrase_patterns(
     return [_phrase_pattern(words) for words in _split_phrases(phrases, min_length)]
 
 
+def _short_form_pattern(words: list[str]) -> re.Pattern[str]:
+    """Matches the name with its middle names complete, abbreviated or omitted."""
+    first, *middle, last = map(_any_accent, words)
+    optional = "".join(
+        rf"(?:(?:{regex}|{_any_accent(word[0])}\.?){WORD_GAP})?"
+        for regex, word in zip(middle, words[1:-1], strict=True)
+    )
+    return _whole(f"{first}{WORD_GAP}{optional}{last}")
+
+
 def _name_rules(
     names: Iterable[str],
 ) -> list[tuple[re.Pattern[str], Callable[[str], str]]]:
-    """Every variant of a name receives the pseudonym of the listed name."""
-    full: list[tuple[re.Pattern[str], Callable[[str], str]]] = []
-    shortened = full.copy()
-    for words in _split_phrases(names):
-        pseudonym = generate_pseudonym(" ".join(words))
+    """Variants of a name share its pseudonym, unless they fit more than one person."""
+    listed = _split_phrases(names)
+    people: list[tuple[re.Pattern[str], str]] = []
+    for words in listed:  # longest first, so short forms find their full name
+        name = " ".join(words)
+        if len(words) > 2 and not any(p.fullmatch(name) for p, _ in people):
+            people.append((_short_form_pattern(words), name))
 
-        def replacement(_: str, pseudonym: str = pseudonym) -> str:
-            return pseudonym
+    def pseudonym(found: str) -> str:
+        owners = [name for pattern, name in people if pattern.fullmatch(found)]
+        return generate_pseudonym(owners[0] if len(owners) == 1 else found)
 
-        full.append((_phrase_pattern(words), replacement))
-        if len(words) > 2:
-            first, *middle, last = map(_any_accent, words)
-            optional = "".join(
-                rf"(?:(?:{regex}|{_any_accent(word[0])}\.?){WORD_GAP})?"
-                for regex, word in zip(middle, words[1:-1], strict=True)
-            )
-            shortened.append(
-                (_whole(f"{first}{WORD_GAP}{optional}{last}"), replacement)
-            )
-    # Full names first: a listed "José Lima" is not a short "José Carlos Lima"
-    return full + shortened
+    def listed_as(name: str) -> Callable[[str], str]:
+        return lambda _: pseudonym(name)
+
+    # Without a single owner, the listed spelling defines the pseudonym
+    full = [(_phrase_pattern(words), listed_as(" ".join(words))) for words in listed]
+    return full + [(pattern, pseudonym) for pattern, _ in people]
 
 
 def sanitize_extracted_data(

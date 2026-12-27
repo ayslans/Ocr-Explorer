@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, OpenAIError
 from pydantic import BaseModel, ValidationError
 from pypdf import PdfReader
 
@@ -20,7 +20,7 @@ TRANSCRIPTION_INSTRUCTIONS = (
     "contidas nele. Em person_names, liste todas as pessoas citadas, exatamente como "
     "escritas, inclusive formas abreviadas, e sem títulos como Dr. Não inclua nomes de "
     "doenças, exames, medicamentos ou instituições. Em addresses, liste os endereços residenciais e "
-    "profissionais. Em id_numbers, liste os números de documentos pessoais (RG, CPF e "
+    "profissionais e os CEPs. Em id_numbers, liste os números de documentos pessoais (RG, CPF e "
     "Cartão SUS), e em birth_dates, as datas de nascimento, exatamente como escritos. "
     "Não inclua registros profissionais, como CRM, nem resultados e datas de exames."
 )
@@ -171,6 +171,11 @@ class OpenAIOCRExtractor:
             if isinstance(e, ValidationError):
                 # Truncated JSON: the original message quotes the medical report
                 e = RuntimeError("Transcrição incompleta")
+            elif isinstance(e, OpenAIError):
+                # The original message may quote part of the API key
+                status = getattr(e, "status_code", None) or type(e).__name__
+                code = getattr(e, "code", None) or "sem código"
+                e = RuntimeError(f"Falha na OpenAI ({status}, {code})")
             latency = time.time() - start_time
             log_audit_event(
                 user_id=user_id,
