@@ -5,7 +5,7 @@ import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PureWindowsPath
 from typing import Any
 from uuid import uuid4
@@ -185,7 +185,7 @@ async def health_security_and_quality_check() -> dict[str, Any]:
         overall_status = "WARNING_SECURITY_VULNERABILITIES"
 
     report = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "overall_status": overall_status,
         "credential_scan": credential_report,
         "security": {"aikido_scan": aikido_status},
@@ -217,9 +217,7 @@ def enforce_lgpd_retention(user_id: str = "system"):
     Enforces LGPD data retention policies:
     Removes input, raw and sanitized files that exceed DATA_RETENTION_DAYS.
     """
-    retention_limit = datetime.now(timezone.utc) - timedelta(
-        days=Config.DATA_RETENTION_DAYS
-    )
+    retention_limit = datetime.now(UTC) - timedelta(days=Config.DATA_RETENTION_DAYS)
     for folder in ("input", "raw", "sanitized"):
         _delete_expired_files(Config.DATA_DIR / folder, retention_limit, user_id)
 
@@ -244,9 +242,7 @@ def _delete_expired_files(directory: Path, retention_limit: datetime, user_id: s
         try:
             if not file_path.is_file():
                 continue
-            file_mtime = datetime.fromtimestamp(
-                file_path.stat().st_mtime, tz=timezone.utc
-            )
+            file_mtime = datetime.fromtimestamp(file_path.stat().st_mtime, tz=UTC)
             if file_mtime >= retention_limit:
                 continue
             file_path.unlink()
@@ -357,7 +353,7 @@ async def extract_and_sanitize_pdf(
             "sanitized_text": sanitized_text,
             "pii_occurrences_pseudonymized": replaced_pii,
             "unverified_numbers": unverified_numbers,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
         if include_raw:
             payload_data["raw_text"] = raw_text

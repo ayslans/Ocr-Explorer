@@ -1,17 +1,72 @@
-# Ocr-Explorer
+<a id="readme-top"></a>
 
-API em FastAPI que extrai o texto de documentos médicos em PDF com um modelo da OpenAI, protege os dados pessoais encontrados e devolve o resultado cifrado.
+<div align="center">
+
+<h1 align="center">Ocr-Explorer</h1>
+
+  <p align="center">
+    API que transcreve documentos médicos em PDF, protege os dados pessoais e devolve o resultado cifrado.
+    <br />
+    <br />
+    <a href="#uso"><strong>Ver como usar »</strong></a>
+    <br />
+    <br />
+    <a href="https://github.com/ayslans/Ocr-Explorer/issues/new">Relatar problema</a>
+    &middot;
+    <a href="https://github.com/ayslans/Ocr-Explorer/issues/new">Sugerir melhoria</a>
+  </p>
+</div>
+
+<details>
+  <summary>Sumário</summary>
+  <ol>
+    <li><a href="#sobre-o-projeto">Sobre o projeto</a>
+      <ul>
+        <li><a href="#como-funciona">Como funciona</a></li>
+        <li><a href="#tecnologias">Tecnologias</a></li>
+      </ul>
+    </li>
+    <li><a href="#primeiros-passos">Primeiros passos</a>
+      <ul>
+        <li><a href="#pré-requisitos">Pré-requisitos</a></li>
+        <li><a href="#instalação">Instalação</a></li>
+        <li><a href="#configuração">Configuração</a></li>
+      </ul>
+    </li>
+    <li><a href="#uso">Uso</a>
+      <ul>
+        <li><a href="#autenticação">Autenticação</a></li>
+        <li><a href="#extrair-um-laudo-post-extract">Extrair um laudo: <code>POST /extract</code></a></li>
+        <li><a href="#verificar-a-qualidade-get-quality">Verificar a qualidade: <code>GET /quality</code></a></li>
+      </ul>
+    </li>
+    <li><a href="#limitações-conhecidas">Limitações conhecidas</a></li>
+    <li><a href="#próximos-passos">Próximos passos</a></li>
+    <li><a href="#contribuição">Contribuição</a>
+      <ul>
+        <li><a href="#estrutura">Estrutura</a></li>
+      </ul>
+    </li>
+    <li><a href="#licença">Licença</a></li>
+    <li><a href="#contato">Contato</a></li>
+    <li><a href="#agradecimentos">Agradecimentos</a></li>
+  </ol>
+</details>
+
+## Sobre o projeto
+
+O Ocr-Explorer recebe um laudo em PDF, transcreve o conteúdo com um modelo da OpenAI, trata os dados pessoais e devolve o resultado cifrado.
 
 O projeto foi desenhado com a LGPD e a ISO/IEC 27004:2016 como referências: pseudonimização, retenção limitada, trilha de auditoria e indicadores. Isso não equivale a uma certificação de conformidade.
 
-## Como funciona
+### Como funciona
 
 ```mermaid
 flowchart LR
     A[PDF em POST /extract] --> B[Autenticação JWT e validação]
     B --> C[Transcrição pela OpenAI]
     C --> D[Pseudonimização]
-    D --> E[Textos em data/]
+    D --> E[Texto tratado em data/sanitized]
     E --> F[Remoção do PDF]
     F --> G[Resposta cifrada com Fernet]
 ```
@@ -33,11 +88,36 @@ Ao iniciar e a cada 24 horas, a API remove os arquivos de `data/` mais antigos q
 | Datas de nascimento reconhecidas pelo modelo ou com rótulo | `[BIRTHDATE_REDACTED]` |
 | Endereços reconhecidos pelo modelo ou com rótulo, e CEP | `[ADDRESS_REDACTED]` |
 
-## Como rodar
+### Tecnologias
 
-Copie `.env.example` para `.env` e preencha os valores. `JWT_SECRET` é obrigatório: sem ele, a API não inicia. Sem `OPENAI_API_KEY`, a API responde com um laudo fictício, útil para testar o fluxo.
+* [![Python][Python-shield]][Python-url]
+* [![FastAPI][FastAPI-shield]][FastAPI-url]
+* [![OpenAI][OpenAI-shield]][OpenAI-url]
+* [![Pydantic][Pydantic-shield]][Pydantic-url]
+* [![Docker][Docker-shield]][Docker-url]
+* [![Caddy][Caddy-shield]][Caddy-url]
+* [![Pytest][Pytest-shield]][Pytest-url]
 
-**Docker**
+<p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
+
+## Primeiros passos
+
+### Pré-requisitos
+
+* Docker com Compose ou Python 3.11 ou superior
+* Uma chave da [API da OpenAI](https://platform.openai.com/api-keys). Sem ela, a API responde com um laudo fictício, útil para testar o fluxo
+
+### Instalação
+
+1. Clone o repositório. Ele é privado, portanto use uma conta com acesso:
+   ```bash
+   git clone https://github.com/ayslans/Ocr-Explorer.git
+   cd Ocr-Explorer
+   ```
+2. Copie `.env.example` para `.env` e preencha os valores, conforme a [configuração](#configuração). Sem `JWT_SECRET`, a API não inicia.
+3. Inicie a API com Docker ou com Python. No Windows, `start_app.ps1` tenta o Docker e, se ele não estiver disponível, usa o Python.
+
+#### Com Docker
 
 ```bash
 docker compose up -d --build
@@ -51,7 +131,7 @@ docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-root.cr
 
 Para uso em rede, defina `API_DOMAIN` com um domínio público. Com as portas 80 e 443 acessíveis pela internet, o Caddy obtém e renova um certificado válido, sem essa etapa.
 
-**Python 3.11 ou superior**
+#### Com Python
 
 ```bash
 python -m venv .venv
@@ -60,11 +140,9 @@ pip install -r requirements.txt
 uvicorn app.main:app --port 8000
 ```
 
-No Windows, `start_app.ps1` tenta o Docker e, se ele não estiver disponível, usa o Python.
-
 Nesse modo, a API fica em `http://localhost:8000`, sem HTTPS. Para abrir a documentação interativa em `/docs`, defina `ENABLE_DOCS=true`.
 
-## Configuração
+### Configuração
 
 | Variável | Função | Se ficar vazia |
 |---|---|---|
@@ -87,7 +165,11 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-## Autenticação
+<p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
+
+## Uso
+
+### Autenticação
 
 Todas as rotas exigem um token JWT no cabeçalho `Authorization: Bearer`. Emita um token por operador, no computador que tem o `.env`:
 
@@ -110,9 +192,7 @@ No Docker: `docker compose exec ocr_extractor python scripts/revoke_token.py <id
 
 Sem o identificador, troque o `JWT_SECRET`, o que invalida todos os tokens. Guarde o `JWT_SECRET` apenas no servidor e entregue aos clientes somente o token.
 
-## Endpoints
-
-### `POST /extract`
+### Extrair um laudo: `POST /extract`
 
 Recebe o PDF no campo `file`, com até 50 MB. Arquivos maiores recebem `413`.
 
@@ -155,13 +235,42 @@ O campo `unverified_numbers` ajuda na conferência da transcrição:
 
 Para receber o texto original em `raw_text`, acrescente `?include_raw=true` ao endereço. Ele não é gravado em disco.
 
-### `GET /quality`
+### Verificar a qualidade: `GET /quality`
 
-Executa Bandit, detect-secrets, Black, Ruff, Vulture, Mypy e a suíte de testes sobre o próprio projeto e devolve um relatório. Leva alguns segundos, portanto não serve como verificação de disponibilidade frequente.
+Executa Bandit, detect-secrets, Black, Ruff, Vulture, Mypy e a suíte de testes sobre o próprio projeto e devolve um relatório. No Docker, a consulta levou cerca de 40 segundos, portanto não serve como verificação de disponibilidade. Configure o cliente com um tempo limite maior.
 
 A varredura do Aikido usa o comando `docker`, ausente dentro do contêiner. Nesse caso, rode `python scripts/security_scan.py` na máquina hospedeira.
 
-## Desenvolvimento
+<p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
+
+## Limitações conhecidas
+
+- **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
+- **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original.
+- **Detecção de dados pessoais:** dados sem rótulo, como os de tabelas, dependem de o modelo reconhecê-los. Um nome de uma só palavra pode coincidir com um termo clínico escrito com inicial maiúscula. Em `unverified_numbers`, pode aparecer um número pessoal que o modelo transcreveu errado. Na linha de um endereço com rótulo, um resultado escrito sem dois-pontos (`Glicose 99`) pode ser ocultado. Revise o resultado antes de compartilhá-lo.
+- **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
+- **Transporte:** a execução direta em Python não oferece HTTPS. Use-a somente na própria máquina.
+
+<p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
+
+## Próximos passos
+
+- [ ] Validar a transcrição e a proteção de dados com chamadas reais à OpenAI
+- [ ] Testar `start_app.ps1` no Windows
+
+Consulte as [issues abertas](https://github.com/ayslans/Ocr-Explorer/issues) para outras propostas e problemas conhecidos.
+
+<p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
+
+## Contribuição
+
+A `main` é protegida: toda alteração passa por um pull request.
+
+1. Crie uma branch (`git checkout -b feat/minha-alteracao`)
+2. Faça a alteração, com testes
+3. Execute as verificações abaixo
+4. Envie a branch (`git push -u origin feat/minha-alteracao`)
+5. Abra um pull request
 
 ```bash
 python -m pytest                    # testes, com cobertura mínima de 60%
@@ -170,6 +279,8 @@ python scripts/debug_server.py      # servidor com depurador na porta 5678
 ```
 
 Os testes usam uma pasta temporária e não chamam a OpenAI.
+
+### Estrutura
 
 | Caminho | Conteúdo |
 |---|---|
@@ -184,10 +295,40 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 | `scripts/` | Emissão e revogação de tokens, verificações de qualidade e segurança, depuração |
 | `tests/` | Testes automatizados |
 
-## Limitações conhecidas
+<p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
 
-- **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
-- **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original.
-- **Detecção de dados pessoais:** dados sem rótulo, como os de tabelas, dependem de o modelo reconhecê-los. Um nome de uma só palavra pode coincidir com um termo clínico escrito com inicial maiúscula. Em `unverified_numbers`, pode aparecer um número pessoal que o modelo transcreveu errado. Na linha de um endereço com rótulo, um resultado escrito sem dois-pontos (`Glicose 99`) pode ser ocultado. Revise o resultado antes de compartilhá-lo.
-- **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
-- **Transporte:** a execução direta em Python não oferece HTTPS. Use-a somente na própria máquina.
+## Licença
+
+Nenhuma licença foi definida. Sem autorização do autor, o código não pode ser reutilizado nem distribuído.
+
+<p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
+
+## Contato
+
+Ayslan: [@ayslans](https://github.com/ayslans)
+
+Projeto: [github.com/ayslans/Ocr-Explorer](https://github.com/ayslans/Ocr-Explorer)
+
+<p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
+
+## Agradecimentos
+
+* [Best-README-Template](https://github.com/othneildrew/Best-README-Template), modelo deste documento
+
+<p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
+
+<!-- Selos -->
+[Python-shield]: https://img.shields.io/badge/Python_3.11-3776AB?style=for-the-badge&logo=python&logoColor=white
+[Python-url]: https://www.python.org/
+[FastAPI-shield]: https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white
+[FastAPI-url]: https://fastapi.tiangolo.com/
+[OpenAI-shield]: https://img.shields.io/badge/OpenAI-412991?style=for-the-badge
+[OpenAI-url]: https://platform.openai.com/docs
+[Pydantic-shield]: https://img.shields.io/badge/Pydantic-E92063?style=for-the-badge&logo=pydantic&logoColor=white
+[Pydantic-url]: https://docs.pydantic.dev/
+[Docker-shield]: https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white
+[Docker-url]: https://www.docker.com/
+[Caddy-shield]: https://img.shields.io/badge/Caddy-1F88C0?style=for-the-badge&logo=caddy&logoColor=white
+[Caddy-url]: https://caddyserver.com/
+[Pytest-shield]: https://img.shields.io/badge/Pytest-0A9EDC?style=for-the-badge&logo=pytest&logoColor=white
+[Pytest-url]: https://docs.pytest.org/

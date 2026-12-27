@@ -9,7 +9,7 @@ Uso:
 import argparse
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -28,7 +28,7 @@ def main():
     if len(secret) < 32:
         parser.error("defina JWT_SECRET no .env com pelo menos 32 caracteres")
 
-    expires = datetime.now(timezone.utc) + timedelta(hours=args.hours)
+    expires = datetime.now(UTC) + timedelta(hours=args.hours)
     jti = uuid4().hex
     claims = {"sub": args.operator, "exp": expires, "jti": jti}
     print(jwt.encode(claims, secret, "HS256"))
