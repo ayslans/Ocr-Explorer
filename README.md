@@ -244,7 +244,6 @@ A varredura do Aikido usa o comando `docker`, ausente dentro do contêiner. Para
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
 - **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original. Em documentos digitalizados, a segunda leitura dobra o custo e não detecta um erro repetido nas duas. Em cinco laudos fictícios quase ilegíveis, a lista apontou só 2 dos 5 resultados errados, embora trouxesse alguma divergência em todos. Por isso, se a lista não estiver vazia ou o texto tiver `[ILEGÍVEL]`, confira o documento inteiro, e recuse imagens em que uma pessoa tenha dificuldade de ler os dígitos.
 - **Detecção de dados pessoais:** dados sem rótulo, como os de tabelas, dependem de o modelo reconhecê-los. Um nome de uma só palavra pode coincidir com um termo clínico escrito com inicial maiúscula. Em `unverified_numbers`, pode aparecer um número pessoal que o modelo transcreveu errado. Na linha de um endereço com rótulo, um resultado escrito sem dois-pontos (`Glicose 99`) pode ser ocultado. Revise o resultado antes de compartilhá-lo.
-- **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
 
 <p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
 
@@ -295,7 +294,7 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 | `app/privacy.py` | Detecção e tratamento de dados pessoais |
 | `app/verification.py` | Conferência dos números da transcrição |
 | `app/crypto.py` | Cifragem Fernet |
-| `app/monitor.py` | Auditoria e indicadores |
+| `app/monitor.py` | Auditoria e indicadores. A contagem de versões antigas, em dobro, é guardada em `logs/iso_metrics.anterior.json` |
 | `app/config.py` | Leitura das variáveis de ambiente |
 | `scripts/` | Emissão e revogação de tokens, verificações de qualidade e segurança, depuração |
 | `tests/` | Testes automatizados |

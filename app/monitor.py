@@ -53,10 +53,16 @@ class ISOMetricsTracker:
             try:
                 with open(Config.ISO_METRICS_PATH, "r") as f:
                     metrics: dict = json.load(f)
+                if "counting_version" in metrics:
                     return metrics
+                # Older versions counted each extraction twice
+                Config.ISO_METRICS_PATH.replace(
+                    Config.ISO_METRICS_PATH.with_suffix(".anterior.json")
+                )
             except json.JSONDecodeError:
                 pass
         return {
+            "counting_version": 2,
             "total_files_processed": 0,
             "total_pages_ocr": 0,
             "total_pii_redacted": 0,

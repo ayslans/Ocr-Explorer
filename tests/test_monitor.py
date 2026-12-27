@@ -79,3 +79,19 @@ class TestISOMetricsTracker:
         updated = ISOMetricsTracker._read_metrics()
         # A média deve ser recalculada (moving average)
         assert updated["avg_latency_seconds"] > 0
+
+
+def test_old_metrics_are_archived_once(tmp_path, monkeypatch):
+    path = tmp_path / "iso_metrics.json"
+    path.write_text('{"total_files_processed": 8}')
+    monkeypatch.setattr(Config, "ISO_METRICS_PATH", path)
+
+    ISOMetricsTracker.record_failure()
+    ISOMetricsTracker.record_failure()
+
+    archived = json.loads((tmp_path / "iso_metrics.anterior.json").read_text())
+    assert archived == {"total_files_processed": 8}
+    metrics = json.loads(path.read_text())
+    assert metrics["total_files_processed"] == 0
+    assert metrics["processing_failures"] == 2
+    assert metrics["counting_version"] == 2
