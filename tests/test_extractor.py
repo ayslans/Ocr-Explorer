@@ -32,7 +32,13 @@ def fake_openai(monkeypatch):
     def fake_api(request: httpx.Request) -> httpx.Response:
         sent.update(json.loads(request.content), path=request.url.path)
         body = json.dumps(
-            {"markdown": reply["text"], "person_names": reply["names"], "addresses": []}
+            {
+                "markdown": reply["text"],
+                "person_names": reply["names"],
+                "addresses": [],
+                "id_numbers": reply.get("ids", []),
+                "birth_dates": reply.get("births", []),
+            }
         )
         if reply["status"] == "incomplete":
             body = body[:30]
@@ -119,6 +125,17 @@ async def test_model_names_reach_sanitization(fake_openai, two_page_pdf):
     assert "Ana Lima" not in result.sanitized_text
 
 
+async def test_model_ids_and_birth_dates_reach_sanitization(fake_openai, two_page_pdf):
+    fake_openai[1].update(
+        text="| 12.345.678-9 | 01/02/1980 |",
+        ids=["12.345.678-9"],
+        births=["01/02/1980"],
+    )
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert "12.345" not in result.sanitized_text
+    assert "1980" not in result.sanitized_text
+
+
 async def test_truncated_reply_does_not_leak_text(fake_openai, two_page_pdf, caplog):
     fake_openai[1].update(status="incomplete", text="Ana Lima, HIV positivo")
     with pytest.raises(RuntimeError, match="incompleta") as error:
@@ -141,6 +158,20 @@ async def test_changed_number_is_reported_without_personal_data(
     assert result.replaced_pii == 1
     metrics = json.loads(Config.ISO_METRICS_PATH.read_text())
     assert metrics["data_leaks_prevented"] == 1
+
+
+async def test_column_layout_does_not_expose_personal_numbers(
+    fake_openai, two_page_pdf, monkeypatch
+):
+    monkeypatch.setattr(
+        "pypdf.PageObject.extract_text",
+        lambda _: "RG\nData de nascimento\nHb\n12.345.678-9\n01/02/1980\n13,5",
+    )
+    fake_openai[1][
+        "text"
+    ] = "RG: 12.345.678-9\nData de nascimento: 01/02/1980\nHb: 18,5"
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert result.unverified_numbers == ["13,5"]
 
 
 async def test_unreadable_text_layer_does_not_block_transcription(

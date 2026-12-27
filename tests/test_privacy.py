@@ -149,6 +149,17 @@ class TestSanitizeExtractedData:
             ("Nascida em 01/02/1980", r"Nascida em \[BIRTHDATE_REDACTED\]"),
             ("Endereço: Rua A, 10, Centro", r"Endereço: \[ADDRESS_REDACTED\]"),
             ("CEP 60160-230", r"CEP \[ADDRESS_REDACTED\]"),
+            ("CEP: 60.160-230", r"CEP: \[ADDRESS_REDACTED\]"),
+            ("CEP: 60160230", r"CEP: \[ADDRESS_REDACTED\]"),
+            ("RG: MG-12.345.678", r"RG: PSEUDO_\w{16}"),
+            ("Registro Geral: 12.345.678-9", r"Registro Geral: PSEUDO_\w{16}"),
+            ("Identidade: 12.345.678-9", r"Identidade: PSEUDO_\w{16}"),
+            ("Data nasc.: 01 / 02 / 1980", r"Data nasc\.: \[BIRTHDATE_REDACTED\]"),
+            ("Nasc 1980-02-01", r"Nasc \[BIRTHDATE_REDACTED\]"),
+            (
+                "Nascimento em 1º de janeiro de 1980",
+                r"Nascimento em \[BIRTHDATE_REDACTED\]",
+            ),
         ],
     )
     def test_brazilian_identifiers(self, text, expected):
@@ -180,6 +191,35 @@ class TestSanitizeExtractedData:
             text, ["Ana Lima"], ["Rua Ana Lima, 5, CEP 60160-230"]
         )
         assert result == ("Endereço: [ADDRESS_REDACTED]", 1)
+
+    @pytest.mark.parametrize("addresses", [[], ["Rua X, 10"]])
+    @pytest.mark.parametrize(
+        "results",
+        [
+            "  Glicose: 99 mg/dL  Data do exame: 12/03/2026",
+            " Colesterol total: 200 mg/dL",
+            " **HDL:** 45 mg/dL",
+        ],
+    )
+    def test_results_on_the_address_line_are_kept(self, addresses, results):
+        text = f"Endereço: Rua X, 10{results}"
+        sanitized, _ = sanitize_extracted_data(text, addresses=addresses)
+        assert sanitized == f"Endereço: [ADDRESS_REDACTED]{results}"
+
+    def test_address_parts_with_labels_are_redacted(self):
+        text = "Endereço: Rua X, nº: 10 Bairro: Centro Cidade: Sobral Hb: 13,5"
+        sanitized, _ = sanitize_extracted_data(text)
+        assert sanitized == "Endereço: [ADDRESS_REDACTED] Hb: 13,5"
+
+    def test_model_ids_and_birth_dates_are_protected_in_tables(self):
+        sanitized, count = sanitize_extracted_data(
+            "| 12.345.678-9 | 01/02/1980 | 7.200 | 1980 |",
+            id_numbers=["12.345.678-9", "7.200"],
+            birth_dates=["01/02/1980", "1980"],
+        )
+        pseudonym = generate_pseudonym("12.345.678-9")
+        assert sanitized == f"| {pseudonym} | [BIRTHDATE_REDACTED] | 7.200 | 1980 |"
+        assert count == 2
 
     def test_title_is_not_pseudonymized_twice(self):
         sanitized, _ = sanitize_extracted_data(

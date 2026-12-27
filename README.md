@@ -17,7 +17,7 @@ flowchart LR
 ```
 
 1. A API confere o token JWT, a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
-2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown e a lista de nomes e endereços citados. Transcrições vazias ou interrompidas são recusadas.
+2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown e a lista de nomes, endereços, documentos e datas de nascimento citados. Transcrições vazias ou interrompidas são recusadas.
 3. Os dados pessoais são tratados conforme a tabela abaixo.
 4. Somente o texto tratado é gravado, em `data/sanitized`, com um identificador único por documento. O PDF é apagado.
 5. O resultado volta cifrado. Cada etapa fica registrada em `logs/audit.log`.
@@ -30,7 +30,7 @@ Ao iniciar e a cada 24 horas, a API remove os arquivos de `data/` mais antigos q
 | Nomes reconhecidos pelo modelo ou após rótulos como `Paciente:` | Pseudônimo `PSEUDO_…` |
 | E-mail | `[EMAIL_REDACTED]` |
 | Telefone | `[TELEPHONE_REDACTED]` |
-| Data de nascimento com rótulo | `[BIRTHDATE_REDACTED]` |
+| Datas de nascimento reconhecidas pelo modelo ou com rótulo | `[BIRTHDATE_REDACTED]` |
 | Endereços reconhecidos pelo modelo ou com rótulo, e CEP | `[ADDRESS_REDACTED]` |
 
 ## Como rodar
@@ -186,6 +186,6 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
 - **Transcrição por modelo generalista:** pode haver erros ou omissões. `unverified_numbers` não avalia palavras, unidades nem a posição dos números, portanto confira o conteúdo com o PDF original.
-- **Detecção de dados pessoais:** nomes e endereços sem rótulo dependem de o modelo reconhecê-los, e RG e datas de nascimento sem rótulo permanecem no texto. Revise o resultado antes de compartilhá-lo.
+- **Detecção de dados pessoais:** dados sem rótulo, como os de tabelas, dependem de o modelo reconhecê-los. Em `unverified_numbers`, pode aparecer um número pessoal que o modelo transcreveu errado. Na linha de um endereço com rótulo, um resultado escrito sem dois-pontos (`Glicose 99`) pode ser ocultado. Revise o resultado antes de compartilhá-lo.
 - **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
 - **Transporte:** a execução direta em Python não oferece HTTPS. Use-a somente na própria máquina.
