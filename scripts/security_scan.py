@@ -41,7 +41,9 @@ def run_aikido_scan():
 
     try:
         print(f"Executando scanner: {' '.join(docker_command[:-2])} --apikey ****")
-        result = subprocess.run(docker_command, capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            docker_command, capture_output=True, text=True, check=False
+        )
 
         if result.stdout:
             print("[STDOUT]")

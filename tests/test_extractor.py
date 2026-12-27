@@ -9,6 +9,7 @@ import httpx2 as httpx
 import pytest
 from openai import AsyncOpenAI
 from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from app.config import Config
 from app.extractor import OpenAIOCRExtractor
@@ -32,6 +33,7 @@ def fake_openai(monkeypatch):
     def fake_api(request: httpx.Request) -> httpx.Response:
         sent.update(json.loads(request.content), path=request.url.path)
         sent["calls"] = sent.get("calls", 0) + 1
+        sent.setdefault("models", []).append(sent["model"])
         second = reply.get("second", {}) if sent["calls"] == 2 else {}
         answer = reply | second
         if "error" in reply:
@@ -153,7 +155,7 @@ async def test_changed_number_is_reported_without_personal_data(
 ):
     monkeypatch.setattr(Config, "ISO_METRICS_PATH", tmp_path / "metrics.json")
     monkeypatch.setattr(
-        "pypdf.PageObject.extract_text", lambda _: "Hb 13,5 CPF 123.456.789-00"
+        "pypdf.PageObject.extract_text", lambda _, **kw: "Hb 13,5 CPF 123.456.789-00"
     )
     fake_openai[1]["text"] = "Hb 18,5 CPF 123.456.789-00"
 
@@ -170,7 +172,7 @@ async def test_column_layout_does_not_expose_personal_numbers(
 ):
     monkeypatch.setattr(
         "pypdf.PageObject.extract_text",
-        lambda _: "RG\nData de nascimento\nHb\n12.345.678-9\n01/02/1980\n13,5",
+        lambda _, **kw: "RG\nData de nascimento\nHb\n12.345.678-9\n01/02/1980\n13,5",
     )
     fake_openai[1][
         "text"
@@ -182,7 +184,7 @@ async def test_column_layout_does_not_expose_personal_numbers(
 async def test_unreadable_text_layer_does_not_block_transcription(
     fake_openai, two_page_pdf, monkeypatch
 ):
-    def broken(_):
+    def broken(_, **kw):
         raise ValueError("fonte inválida")
 
     monkeypatch.setattr("pypdf.PageObject.extract_text", broken)
@@ -245,9 +247,123 @@ async def test_every_page_needs_numbers_to_skip_the_second_reading(
     fake_openai, two_page_pdf, monkeypatch, page_texts, calls, method
 ):
     pages = iter(page_texts)
-    monkeypatch.setattr("pypdf.PageObject.extract_text", lambda _: next(pages))
+    monkeypatch.setattr("pypdf.PageObject.extract_text", lambda _, **kw: next(pages))
     fake_openai[1]["text"] = "Hb 13,5 TSH 2"
     result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
     assert fake_openai[0]["calls"] == calls
     assert result.verification_method == method
     assert result.unverified_numbers == []
+
+
+async def test_misread_id_stays_off_the_number_list(
+    fake_openai, two_page_pdf, monkeypatch
+):
+    monkeypatch.setattr(
+        "pypdf.PageObject.extract_text", lambda _, **kw: "Matrícula 2345678 Hb 13,5"
+    )
+    fake_openai[1].update(text="Matrícula 2845678 Hb 13,5", ids=["2845678"])
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert result.unverified_numbers == []
+    assert "2845678" not in result.sanitized_text
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "lines", "review"),
+    [
+        ("Sódio 140 mEq/L", "Sódio 140 mEq/L", [], False),
+        ("Dose 5 mg", "Dose 5 mcg", ["Dose 5 mg"], True),
+        ("Hb 13,5", "Hb 13,5\nAlergia a dipirona", [], True),
+        ("Hb [ILEGÍVEL]", "Hb [ILEGÍVEL]", [], True),
+    ],
+    ids=["igual", "unidade", "omissão", "ilegível"],
+)
+async def test_review_is_required_when_readings_disagree(
+    fake_openai, two_page_pdf, first, second, lines, review
+):
+    fake_openai[1].update(text=first, second={"text": second})
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert result.unverified_lines == lines
+    assert result.review_required is review
+
+
+async def test_misread_birth_date_requires_review(fake_openai, two_page_pdf):
+    fake_openai[1].update(
+        text="Nascimento: 01/02/1980",
+        births=["01/02/1980"],
+        second={"text": "Nascimento: 01/02/1930", "births": ["01/02/1930"]},
+    )
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert result.review_required is True
+    assert "19" not in str(result.unverified_lines)
+
+
+async def test_columns_of_the_pdf_do_not_join_the_name(
+    fake_openai, two_page_pdf, monkeypatch
+):
+    monkeypatch.setattr(
+        "pypdf.PageObject.extract_text",
+        lambda _, **kw: "Paciente:    Ana Lima      Convênio Unimed      Leito 7",
+    )
+    fake_openai[1].update(text="Paciente: Ana Lima\nConvênio Unimed\nLeito 7")
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert result.verification_method == "pdf_text"
+    assert result.unverified_lines == []
+    assert result.review_required is False
+
+
+async def test_second_reading_may_use_another_model(
+    fake_openai, two_page_pdf, monkeypatch
+):
+    assert Config.OPENAI_SECOND_MODEL == Config.OPENAI_MODEL
+    monkeypatch.setattr(Config, "OPENAI_SECOND_MODEL", "gpt-6-luna")
+    await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert sorted(fake_openai[0]["models"]) == ["gpt-6-luna", "gpt-6.2-sol"]
+
+
+async def test_newborn_exam_date_does_not_require_review(fake_openai, two_page_pdf):
+    fake_openai[1].update(
+        text="Nascimento: 05/03/2026\nColeta: 06/03/2026", births=["05/03/2026"]
+    )
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert "Coleta: 06/03/2026" in result.sanitized_text
+    assert result.review_required is False
+
+
+async def test_birth_date_absent_from_the_pdf_requires_review(
+    fake_openai, two_page_pdf, monkeypatch
+):
+    monkeypatch.setattr(
+        "pypdf.PageObject.extract_text", lambda _, **kw: "Nascimento: 01/02/1930"
+    )
+    fake_openai[1].update(text="Nascimento: 01/02/1980", births=["01/02/1980"])
+    result = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert result.review_required is True
+
+
+async def test_rotated_text_of_the_pdf_is_compared(fake_openai, tmp_path):
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=400, height=400)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+            NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+    )
+    content = DecodedStreamObject()
+    content.set_data(
+        b"BT /F1 12 Tf 40 300 Td (Hb 13,5 g/dL) Tj ET "
+        b"BT /F1 12 Tf 0 1 -1 0 300 100 Tm (Glicose 310 mg/dL) Tj ET"
+    )
+    page[NameObject("/Contents")] = writer._add_object(content)
+    writer.write(tmp_path / "girado.pdf")
+    fake_openai[1]["text"] = "Hb 13,5 g/dL"
+
+    result = await OpenAIOCRExtractor().extract_and_sanitize(tmp_path / "girado.pdf")
+
+    assert result.unverified_numbers == ["310"]
+    assert result.review_required is True

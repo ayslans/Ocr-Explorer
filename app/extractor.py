@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import re
 import time
 from pathlib import Path
 from typing import NamedTuple
@@ -14,6 +15,8 @@ from app.verification import (
     NUMBER_PATTERN,
     find_divergent_numbers,
     find_missing_numbers,
+    find_unconfirmed_lines,
+    has_omission,
 )
 
 TRANSCRIPTION_INSTRUCTIONS = (
@@ -45,13 +48,21 @@ class Extraction(NamedTuple):
     replaced_pii: int
     unverified_numbers: list[str] | None
     verification_method: str | None
+    unverified_lines: list[str] | None
+    review_required: bool
 
 
 def _read_pdf(pdf_path: Path) -> list[str]:
     """Returns the text layer of each page, empty if absent or unreadable."""
     pages = PdfReader(pdf_path).pages
     try:
-        return [page.extract_text() for page in pages]
+        # Layout mode keeps each exam, value and unit on the same line
+        texts = [
+            page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
+            for page in pages
+        ]
+        # Wide gaps separate columns, except between a label and its value
+        return [re.sub(r"(?<=[^\s:]) {3,}", " | ", text) for text in texts]
     except Exception:  # noqa: BLE001 - only the number check depends on this text
         return [""] * len(pages)
 
@@ -60,9 +71,11 @@ class OpenAIOCRExtractor:
     def __init__(self):
         self.model = Config.OPENAI_MODEL
 
-    async def _transcribe(self, client: AsyncOpenAI, pdf_base64: str) -> Transcription:
+    async def _transcribe(
+        self, client: AsyncOpenAI, pdf_base64: str, model: str
+    ) -> Transcription:
         response = await client.responses.parse(
-            model=self.model,
+            model=model,
             instructions=TRANSCRIPTION_INSTRUCTIONS,
             text_format=Transcription,
             input=[
@@ -160,10 +173,12 @@ class OpenAIOCRExtractor:
             pdf_bytes = await asyncio.to_thread(pdf_path.read_bytes)
             pdf_base64 = base64.b64encode(pdf_bytes).decode()
             page_texts = await asyncio.to_thread(_read_pdf, pdf_path)
-            count = 1 if all(map(NUMBER_PATTERN.search, page_texts)) else 2
+            models = [self.model]
+            if not all(map(NUMBER_PATTERN.search, page_texts)):
+                models.append(Config.OPENAI_SECOND_MODEL)
             async with AsyncOpenAI(api_key=Config.OPENAI_API_KEY) as client:
                 readings = await asyncio.gather(
-                    *(self._transcribe(client, pdf_base64) for _ in range(count))
+                    *(self._transcribe(client, pdf_base64, model) for model in models)
                 )
 
             latency = time.time() - start_time
@@ -205,7 +220,7 @@ class OpenAIOCRExtractor:
         """
         Executes both extraction and LGPD-compliant sanitization asynchronously.
         """
-        from app.privacy import sanitize_extracted_data
+        from app.privacy import protect_misread, sanitize_extracted_data
 
         readings, source_text = await self.extract_text_from_pdf(
             pdf_path, user_id=user_id
@@ -219,20 +234,52 @@ class OpenAIOCRExtractor:
         sanitized_text, replacement_count = sanitize_extracted_data(
             raw_text, *personal_data
         )
-        # The sanitized source and the raw transcription keep personal numbers off the list
-        sanitized_source, _ = sanitize_extracted_data(source_text, *personal_data)
+
+        def protect(text: str) -> str:
+            sanitized, _ = sanitize_extracted_data(text, *personal_data)
+            _, _, id_numbers, birth_dates = personal_data
+            return protect_misread(
+                sanitized, id_numbers + birth_dates, visible=sanitized_text
+            )
+
+        # The protected source and the raw transcription keep personal numbers off the list
+        reference = sanitized_source = protect(source_text)
         unverified_numbers = find_missing_numbers(sanitized_source, raw_text)
         verification_method = None if unverified_numbers is None else "pdf_text"
 
         if len(readings) > 1:
-            sanitized_second, _ = sanitize_extracted_data(
-                readings[1].markdown, *personal_data
-            )
-            divergent = find_divergent_numbers(sanitized_text, sanitized_second)
+            reference = protect(readings[1].markdown)
+            divergent = find_divergent_numbers(sanitized_text, reference)
             unverified_numbers = list(
                 dict.fromkeys([*(unverified_numbers or []), *divergent])
             )
             verification_method = "second_reading"
+
+        # Only lines of the sanitized text are listed, so nothing new is exposed
+        unverified_lines = (
+            find_unconfirmed_lines(sanitized_text, reference)
+            if verification_method
+            else None
+        )
+        # Redacted dates look the same in both texts, even when they differ
+        births, *second_births = [
+            {re.sub(r"\D", "", date) for date in reading.birth_dates}
+            for reading in readings
+        ]
+        source_digits = re.sub(r"\D", "", source_text)
+        births_differ = (
+            births != second_births[0]
+            if second_births
+            else any(date not in source_digits for date in births)
+        )
+        review_required = bool(
+            verification_method is None
+            or unverified_numbers
+            or unverified_lines
+            or "ILEGÍVEL" in raw_text.upper()
+            or has_omission(reference, sanitized_text)
+            or births_differ
+        )
 
         ISOMetricsTracker.record_pii(count=replacement_count)
         ISOMetricsTracker.record_leak_prevention(count=replacement_count)
@@ -251,4 +298,6 @@ class OpenAIOCRExtractor:
             replacement_count,
             unverified_numbers,
             verification_method,
+            unverified_lines,
+            review_required,
         )

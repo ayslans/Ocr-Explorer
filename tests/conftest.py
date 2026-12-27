@@ -20,6 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 # Sobrescreve o ambiente: a rota /quality roda os testes herdando o .env real
 os.environ["OPENAI_API_KEY"] = "test_mock_key_for_pytest"  # pragma: allowlist secret
 os.environ["OPENAI_MODEL"] = "gpt-6.2-sol"
+os.environ["OPENAI_SECOND_MODEL"] = ""
 os.environ["ANONYMIZATION_SALT"] = "pytest_salt_deterministic_12345"
 os.environ["DATA_RETENTION_DAYS"] = "30"
 os.environ["AUDIT_LOG_PATH"] = "logs/audit_test.log"

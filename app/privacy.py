@@ -26,6 +26,13 @@ BIRTHDATE_PATTERN = re.compile(
     r"|\d{1,2}[º°]? de \w+ de \d{4})\b",
     re.IGNORECASE,
 )
+RG_FORMAT_PATTERN = re.compile(r"(?<![\d.,])\b\d{1,2}\.\d{3}\.\d{3}-[\dXx]\b(?![.,]\d)")
+VALUE = r"[ \t:*_]+\d+(?:[.,]\d+)*[ \t]*"
+# Case matters, and a bare "G" or "U" is left out: "Quadra 5 G" is an address
+UNIT = (
+    r"(?-i:(?:[mµμnpf]?g|mcg|[mµμn]?UI?)/\w+|m?mol(?:/\w+)?|mEq(?:/\w+)?"
+    r"|mg|mcg|[µμnp]g|fL)(?![\w/])|%|mm/h|mm³"
+)
 # Next "Label:" on the line, unless it is a part of the address
 NEXT_LABEL = (
     r"(?<![ \t])[ \t]+[*_]*"
@@ -33,9 +40,10 @@ NEXT_LABEL = (
     r"[*_ \t]*:)"
     r"(?:(?-i:[A-ZÀ-Þ][\w/.\-]*(?: [a-zà-ÿ]+){0,3})|[^\W\d][\w/.\-]*)[*_ \t]*:"
 )
+NEXT_RESULT = rf"[ \t]+(?-i:[A-ZÀ-Þ][\w/.\-]*(?: [a-zà-ÿ]+){{0,3}}){VALUE}(?:{UNIT})"
 ADDRESS_PATTERN = re.compile(
     r"\bendere[çc]o\b[*_ \t]*:[*_ \t]*(?=[^\s*_])(?!\[ADDRESS_REDACTED\])"
-    rf"((?:(?!{NEXT_LABEL})[^\n|])+)",
+    rf"((?:(?!{NEXT_LABEL}|{NEXT_RESULT})[^\n|])+)",
     re.IGNORECASE,
 )
 LABELLED_CEP_PATTERN = re.compile(
@@ -160,6 +168,18 @@ def _short_form_pattern(words: list[str]) -> re.Pattern[str]:
     return _whole(f"{first}{WORD_GAP}{optional}{last}")
 
 
+METALS = ("ferro", "cobre", "chumbo", "zinco", "prata")
+
+
+def _name_pattern(words: list[str]) -> re.Pattern[str]:
+    """A surname such as Ferro is a metal in "Ferro 80 µg/dL", outside tables."""
+    pattern = _phrase_pattern(words)
+    if len(words) > 1 or words[0].lower() not in METALS:
+        return pattern
+    result = rf"{VALUE}(?:[µμ]g|mcg)/dL"
+    return re.compile(rf"{pattern.pattern}(?!{result})", pattern.flags)
+
+
 def _name_rules(
     names: Iterable[str],
 ) -> list[tuple[re.Pattern[str], Callable[[str], str]]]:
@@ -179,8 +199,78 @@ def _name_rules(
         return lambda _: pseudonym(name)
 
     # Without a single owner, the listed spelling defines the pseudonym
-    full = [(_phrase_pattern(words), listed_as(" ".join(words))) for words in listed]
+    full = [(_name_pattern(words), listed_as(" ".join(words))) for words in listed]
     return full + [(pattern, pseudonym) for pattern, _ in people]
+
+
+# Parameter of sanitize_extracted_data that receives the cells under each header.
+# "Nome" alone is left out: it is usually the name of the exam.
+TABLE_HEADERS = {
+    "paciente": 0,
+    "nome do paciente": 0,
+    "médico": 0,
+    "médico solicitante": 0,
+    "endereço": 1,
+    "rg": 2,
+    "cpf": 2,
+    "cns": 2,
+    "cartão sus": 2,
+    "nascimento": 3,
+    "data de nascimento": 3,
+    "dn": 3,
+}
+TABLE_RULE = re.compile(r"[\s|:]*-[\s|:\-]*")
+TITLE = re.compile(r"(?:dra?|sra?)\.? ", re.IGNORECASE)
+# Two or more capitalized words: a single one may be a label or a result
+FULL_NAME = re.compile(
+    r"[A-ZÀ-Þ][\w.'\-]*(?: (?:d[aeo]s?|e|[A-ZÀ-Þ][\w.'\-]*))* [A-ZÀ-Þ][\w.'\-]*"
+)
+NOT_A_NAME = _whole("não|sem|nenhum|reagente|positivo|negativo|normal|ausente|presente")
+
+
+def _cells(line: str) -> list[str]:
+    row = line.strip().removeprefix("|").removesuffix("|")
+    return [cell.strip(" \t*_") for cell in row.split("|")]
+
+
+def _column_kinds(header: list[str]) -> list[int | None]:
+    """Personal data of each column, none if the header is itself a row of data."""
+    kinds = [TABLE_HEADERS.get(cell.lower()) for cell in header]
+    known = [kind is not None for kind in kinds]
+    label_and_value = known == [True, False] * (len(known) // 2)
+    if label_and_value or any(re.search(r"\d{5}", cell) for cell in header):
+        return []
+    # "Paciente" alone may head the column of results, opposed to the control
+    return [None if kind == 0 and sum(known) < 2 else kind for kind in kinds]
+
+
+def _is_personal(kind: int, cell: str) -> bool:
+    if "[" in cell:  # [ILEGÍVEL]
+        return False
+    if kind == 0:
+        return bool(FULL_NAME.fullmatch(cell)) and not NOT_A_NAME.search(cell)
+    return bool(re.search(r"\d", cell)) or (kind == 1 and len(cell) > 15)
+
+
+def _table_personal_data(
+    text: str,
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Names, addresses, IDs and birth dates of the Markdown table columns."""
+    found: tuple[list[str], list[str], list[str], list[str]] = ([], [], [], [])
+    kinds: list[int | None] | None = None  # outside a table
+    previous = ""
+    for line in text.splitlines():
+        if "|" not in line:
+            kinds = None
+        elif kinds is None and TABLE_RULE.fullmatch(line):
+            kinds = _column_kinds(_cells(previous))
+        else:
+            for kind, cell in zip(kinds or [], _cells(line), strict=False):
+                cell = TITLE.sub("", cell, count=1) if kind == 0 else cell
+                if kind is not None and _is_personal(kind, cell):
+                    found[kind].append(cell)
+        previous = line
+    return found
 
 
 def sanitize_extracted_data(
@@ -200,6 +290,13 @@ def sanitize_extracted_data(
 
     Returns the sanitized text and the count of privacy replacements made.
     """
+    table = _table_personal_data(raw_text)
+    names, addresses, id_numbers, birth_dates = (
+        [*given, *cells]
+        for given, cells in zip(
+            (names, addresses, id_numbers, birth_dates), table, strict=True
+        )
+    )
     sanitized_text = raw_text
     replacements_count = 0
 
@@ -216,6 +313,7 @@ def sanitize_extracted_data(
         (LABELLED_CNS_PATTERN, generate_pseudonym),
         (CNS_PATTERN, lambda n: generate_pseudonym(n) if _is_cns(n) else n),
         (RG_PATTERN, generate_pseudonym),
+        (RG_FORMAT_PATTERN, generate_pseudonym),
         (BIRTHDATE_PATTERN, lambda _: "[BIRTHDATE_REDACTED]"),
         (ADDRESS_PATTERN, lambda _: "[ADDRESS_REDACTED]"),
         (LABELLED_CEP_PATTERN, lambda _: "[ADDRESS_REDACTED]"),
@@ -259,3 +357,25 @@ def sanitize_extracted_data(
             replacements_count += 1
 
     return sanitized_text, replacements_count
+
+
+def protect_misread(text: str, values: Iterable[str], visible: str = "") -> str:
+    """
+    Pseudonymizes numbers one or two digits away from a personal one.
+    Only for texts under comparison: an exam date may resemble a birth date.
+    What the visible text already shows is kept, or it would seem to differ.
+    """
+    for value in values:
+        digits = "".join(filter(str.isdecimal, value))
+        if len(digits) < 6:
+            continue
+        shape = "".join(r"\d" if c.isdecimal() else re.escape(c) for c in value.strip())
+
+        def protect(match: re.Match[str], digits: str = digits) -> str:
+            found = "".join(filter(str.isdecimal, match.group()))
+            errors = sum(a != b for a, b in zip(found, digits, strict=True))
+            misread = errors in (1, 2) and match.group() not in visible
+            return generate_pseudonym(found) if misread else match.group()
+
+        text = re.sub(rf"(?<!\d){shape}(?!\d)", protect, text)
+    return text

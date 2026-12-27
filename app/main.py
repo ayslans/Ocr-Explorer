@@ -355,6 +355,8 @@ async def extract_and_sanitize_pdf(
             "pii_occurrences_pseudonymized": extraction.replaced_pii,
             "unverified_numbers": extraction.unverified_numbers,
             "verification_method": extraction.verification_method,
+            "unverified_lines": extraction.unverified_lines,
+            "review_required": extraction.review_required,
             "timestamp": datetime.now(UTC).isoformat(),
         }
         if include_raw:
