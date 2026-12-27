@@ -1,0 +1,147 @@
+# Ocr-Explorer
+
+API em FastAPI que extrai o texto de documentos médicos em PDF com o OCR da Mistral AI, protege os dados pessoais encontrados e devolve o resultado cifrado.
+
+O projeto foi desenhado com a LGPD e a ISO/IEC 27004:2016 como referências: pseudonimização, retenção limitada, trilha de auditoria e indicadores. Isso não equivale a uma certificação de conformidade.
+
+## Como funciona
+
+```mermaid
+flowchart LR
+    A[PDF em POST /extract] --> B[Autenticação e validação]
+    B --> C[OCR da Mistral]
+    C --> D[Pseudonimização]
+    D --> E[Textos em data/]
+    E --> F[Remoção do PDF e dos textos vencidos]
+    F --> G[Resposta cifrada com Fernet]
+```
+
+1. A API confere a chave de acesso, a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
+2. O PDF é enviado à Mistral, que devolve o texto em Markdown.
+3. Os dados pessoais são tratados conforme a tabela abaixo.
+4. O texto original vai para `data/raw` e o tratado para `data/sanitized`. O PDF é apagado.
+5. Textos mais antigos que `DATA_RETENTION_DAYS` são removidos das duas pastas.
+6. O resultado volta cifrado. Cada etapa fica registrada em `logs/audit.log`.
+
+| Dado | Tratamento |
+|---|---|
+| CPF | Pseudônimo `PSEUDO_…`, igual para o mesmo valor e o mesmo salt |
+| Nome após rótulos como `Paciente:` e `Médico Solicitante:` | Pseudônimo `PSEUDO_…` |
+| E-mail | `[EMAIL_REDACTED]` |
+| Telefone | `[TELEPHONE_REDACTED]` |
+
+## Como rodar
+
+Copie `.env.example` para `.env` e preencha os valores. Sem `MISTRAL_API_KEY`, a API responde com um laudo fictício, útil para testar o fluxo.
+
+**Docker**
+
+```bash
+docker compose up -d --build
+```
+
+**Python 3.11 ou superior**
+
+```bash
+python -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --port 8000
+```
+
+No Windows, `start_app.ps1` tenta o Docker e, se ele não estiver disponível, usa o Python.
+
+A API fica em `http://localhost:8000` e a documentação interativa em `http://localhost:8000/docs`.
+
+## Configuração
+
+| Variável | Função | Se ficar vazia |
+|---|---|---|
+| `MISTRAL_API_KEY` | Acesso ao OCR | Laudo fictício |
+| `API_KEY` | Valor exigido no cabeçalho `X-API-Key` | API sem autenticação |
+| `CRYPTO_KEY` | Chave Fernet da resposta | Chave temporária, e o cliente não decifra a resposta |
+| `ANONYMIZATION_SALT` | Segredo dos pseudônimos | Pseudônimos previsíveis |
+| `AIKIDO_API_KEY` | Varredura da imagem Docker | Etapa ignorada |
+
+Para as demais variáveis, mantenha os valores do `.env.example`. A aplicação avisa na inicialização quando falta uma das quatro primeiras.
+
+Para gerar os segredos:
+
+```bash
+# CRYPTO_KEY
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# API_KEY e ANONYMIZATION_SALT (um valor para cada)
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+## Endpoints
+
+### `POST /extract`
+
+Recebe o PDF no campo `file`. O parâmetro opcional `user_id` identifica o operador na auditoria.
+
+```bash
+curl -H "X-API-Key: $API_KEY" -F "file=@laudo.pdf" \
+  "http://localhost:8000/extract?user_id=ana" -o resposta.json
+```
+
+```json
+{
+  "status": "SUCCESS",
+  "filename": "laudo.pdf",
+  "encrypted_data": "gAAAAA...",
+  "encryption_protocol": "Fernet Symmetric Encryption (AES-128-CBC / HMAC-SHA256)"
+}
+```
+
+Para ler o conteúdo, use a mesma `CRYPTO_KEY` do servidor:
+
+```python
+import json, os
+from cryptography.fernet import Fernet
+
+resposta = json.load(open("resposta.json"))
+fernet = Fernet(os.environ["CRYPTO_KEY"])
+dados = json.loads(fernet.decrypt(resposta["encrypted_data"]))
+print(dados["sanitized_text"])
+```
+
+O conteúdo decifrado traz `raw_text` (texto original), `sanitized_text`, `pii_occurrences_pseudonymized` e `timestamp`.
+
+### `GET /quality`
+
+Executa Bandit, detect-secrets, Black, Ruff, Vulture, Mypy e a suíte de testes sobre o próprio projeto e devolve um relatório. Leva alguns segundos, portanto não serve como verificação de disponibilidade frequente.
+
+A varredura do Aikido usa o comando `docker`, ausente dentro do contêiner. Nesse caso, rode `python scripts/security_scan.py` na máquina hospedeira.
+
+## Desenvolvimento
+
+```bash
+python -m pytest                    # testes, com cobertura mínima de 60%
+python -m scripts.quality_check     # todas as verificações; Black e Ruff alteram arquivos
+python scripts/debug_server.py      # servidor com depurador na porta 5678
+```
+
+Os testes usam uma pasta temporária e não chamam a Mistral.
+
+| Caminho | Conteúdo |
+|---|---|
+| `app/main.py` | Rotas, autenticação e retenção |
+| `app/extractor.py` | Chamada ao OCR |
+| `app/privacy.py` | Detecção e tratamento de dados pessoais |
+| `app/crypto.py` | Cifragem Fernet |
+| `app/monitor.py` | Auditoria e indicadores |
+| `app/config.py` | Leitura das variáveis de ambiente |
+| `scripts/` | Verificações de qualidade, segurança e depuração |
+| `tests/` | Testes automatizados |
+
+## Limitações conhecidas
+
+- **Dados enviados a terceiros:** o PDF completo segue para a Mistral antes da pseudonimização.
+- **Detecção por padrões:** nomes sem rótulo, endereços, RG e datas de nascimento permanecem no texto. Revise o resultado antes de compartilhá-lo.
+- **Texto original:** fica sem cifragem em `data/raw` até o fim da retenção e também integra a resposta cifrada.
+- **Retenção:** a limpeza ocorre a cada chamada bem-sucedida de `/extract`, sem agendamento próprio.
+- **Arquivos com o mesmo nome:** o envio mais recente substitui os textos do anterior. Evite envios simultâneos com nomes iguais.
+- **Identificação do operador:** `user_id` é informado pelo cliente, sem verificação.
+- **Indicadores:** `total_files_processed` conta cada extração duas vezes, o que também reduz a latência média pela metade.
+- **Transporte:** a API não oferece HTTPS. Em produção, use um proxy com TLS.
