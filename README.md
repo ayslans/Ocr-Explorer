@@ -308,7 +308,7 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 
 ## Licença
 
-Nenhuma licença foi definida. Sem autorização do autor, o código não pode ser reutilizado nem distribuído.
+Distribuído sob a licença MIT. Consulte o arquivo [`LICENSE`](LICENSE).
 
 <p align="right">(<a href="#readme-top">voltar ao topo</a>)</p>
 
