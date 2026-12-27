@@ -1,8 +1,26 @@
-# start_app.ps1
+﻿# start_app.ps1
 
 Write-Host "=============================================" -ForegroundColor Cyan
 Write-Host "   Iniciando Preparação do Ambiente OCR_LAB" -ForegroundColor Cyan
 Write-Host "=============================================" -ForegroundColor Cyan
+
+# Os caminhos abaixo são relativos ao projeto, não à pasta de quem executa
+Set-Location -LiteralPath $PSScriptRoot
+
+if (-not (Test-Path ".env")) {
+    Write-Host "[ERRO] Arquivo .env não encontrado. Copie .env.example para .env e preencha os valores." -ForegroundColor Red
+    exit 1
+}
+
+# O projeto exige Python 3.11 ou superior
+function Test-PythonVersion($python) {
+    try {
+        $out = & $python -c "import sys; print(sys.version_info >= (3, 11))" 2>&1
+        return "$out".Trim() -eq "True"
+    } catch {
+        return $false
+    }
+}
 
 # 1. Tentar execução via Docker
 $dockerExists = Get-Command "docker" -ErrorAction SilentlyContinue
@@ -24,17 +42,11 @@ if ($dockerExists) {
 
 # 2. Tentar execução via Python
 # Na máquina atual, as chamadas para python estão apontando para um alias do Windows Store quebrado ou inexistente.
-$pythonWorks = $false
-try {
-    $out = & python --version 2>&1
-    if ($out -match "Python") { $pythonWorks = $true }
-} catch { }
-
-if (-not $pythonWorks) {
+if (-not (Test-PythonVersion "python")) {
     Write-Host "==========================================================================" -ForegroundColor Red
     Write-Host " ERRO CRÍTICO: Nenhuma estrutura de execução válida foi encontrada." -ForegroundColor Red
-    Write-Host " O 'docker' não está instalado/configurado no PATH." -ForegroundColor Red
-    Write-Host " O 'python' não está instalado ou o alias do Windows App está corrompido." -ForegroundColor Red
+    Write-Host " O 'docker' não está disponível ou falhou ao iniciar." -ForegroundColor Red
+    Write-Host " O 'python' não está instalado, é anterior ao 3.11 ou o alias do Windows App está corrompido." -ForegroundColor Red
     Write-Host "==========================================================================" -ForegroundColor Red
     Write-Host "Para executar esta aplicação, por favor instale uma das opções:" -ForegroundColor White
     Write-Host " Opção A: Instale o Docker Desktop para Windows." -ForegroundColor White
@@ -48,14 +60,8 @@ Write-Host "[OK] Python funcional encontrado. Validando ambiente virtual (.venv)
 
 # 3. Limpar .venv corrompido (se existir)
 if (Test-Path ".venv") {
-    $venvPythonWorks = $false
-    try {
-        $outVenv = & .\.venv\Scripts\python.exe --version 2>&1
-        if ($LASTEXITCODE -eq 0 -and $outVenv -match "Python") { $venvPythonWorks = $true }
-    } catch { }
-
-    if (-not $venvPythonWorks) {
-        Write-Host "[INFO] Ambiente virtual (.venv) atual parece estar corrompido. Recriando..." -ForegroundColor Yellow
+    if (-not (Test-PythonVersion ".\.venv\Scripts\python.exe")) {
+        Write-Host "[INFO] Ambiente virtual (.venv) atual está corrompido ou usa Python anterior ao 3.11. Recriando..." -ForegroundColor Yellow
         Remove-Item -Recurse -Force ".venv"
         & python -m venv .venv
     } else {
@@ -82,4 +88,5 @@ Write-Host " Endereço: http://localhost:8000" -ForegroundColor Green
 Write-Host " Para parar o servidor, pressione CTRL+C." -ForegroundColor Green
 Write-Host "=======================================================" -ForegroundColor Green
 
-& .\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload
+& .\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
+exit $LASTEXITCODE
