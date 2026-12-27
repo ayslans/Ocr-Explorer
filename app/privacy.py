@@ -1,5 +1,6 @@
 import hashlib
 import re
+from collections.abc import Callable
 
 from app.config import Config
 from app.monitor import ISOMetricsTracker
@@ -8,6 +9,21 @@ from app.monitor import ISOMetricsTracker
 CPF_PATTERN = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
 EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b")
 PHONE_PATTERN = re.compile(r"\b\(?\d{2}\)?\s?\d{4,5}-?\d{4}\b")
+CNS_PATTERN = re.compile(r"\b\d{3}[ .]?\d{4}[ .]?\d{4}[ .]?\d{4}\b")
+RG_PATTERN = re.compile(
+    r"\bRG\b[^\w\n]{0,6}(?:n[º°o.]*[^\w\n]{0,3})?(\d[\d.\-]{3,12}[\dX])\b",
+    re.IGNORECASE,
+)
+# Only labelled dates: exam dates must remain
+BIRTHDATE_PATTERN = re.compile(
+    r"(?:nascimento|nascid[oa]\s+em|\bnasc\.?|\bD\.?N\.?)[^\w\n]{0,6}"
+    r"(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4})\b",
+    re.IGNORECASE,
+)
+ADDRESS_PATTERN = re.compile(
+    r"\bendere[çc]o\b[*_ \t]*:[*_ \t]*([^\n|]+)", re.IGNORECASE
+)
+CEP_PATTERN = re.compile(r"\b\d{5}-\d{3}\b")
 
 # Standard name indicator in medical summaries
 # e.g., "Nome do Paciente: João da Silva", "Paciente: Maria Souza"
@@ -34,17 +50,42 @@ def generate_pseudonym(value: str) -> str:
     return f"PSEUDO_{hashed[:16].upper()}"
 
 
+def _replace(
+    pattern: re.Pattern[str], replacement: Callable[[str], str], text: str
+) -> tuple[str, int]:
+    """Replaces the pattern's group 1, or the whole match if it has no group."""
+
+    def swap(match: re.Match[str]) -> str:
+        start, end = (i - match.start() for i in match.span(pattern.groups))
+        found = match.group()
+        return found[:start] + replacement(found[start:end]) + found[end:]
+
+    return pattern.subn(swap, text)
+
+
 def sanitize_extracted_data(raw_text: str) -> tuple[str, int]:
     """
     Applies data minimization and protection:
-    1. Detects CPFs and pseudonymizes them.
-    2. Detects Emails/Phones and redacts them.
-    3. Detects Names and pseudonymizes them.
+    1. Detects CNS, RG and CPF numbers and pseudonymizes them.
+    2. Detects birth dates, addresses, emails and phones and redacts them.
+    3. Detects names and pseudonymizes them.
 
     Returns the sanitized text and the count of privacy replacements made.
     """
     sanitized_text = raw_text
     replacements_count = 0
+
+    for pattern, replacement in (
+        (CNS_PATTERN, generate_pseudonym),
+        (RG_PATTERN, generate_pseudonym),
+        (BIRTHDATE_PATTERN, lambda _: "[BIRTHDATE_REDACTED]"),
+        (ADDRESS_PATTERN, lambda _: "[ADDRESS_REDACTED]"),
+        (CEP_PATTERN, lambda _: "[ADDRESS_REDACTED]"),
+    ):
+        sanitized_text, count = _replace(pattern, replacement, sanitized_text)
+        replacements_count += count
+    if replacements_count:
+        ISOMetricsTracker.record_leak_prevention(replacements_count)
 
     # 1. Pseudonymize CPFs
     cpfs = CPF_PATTERN.findall(sanitized_text)

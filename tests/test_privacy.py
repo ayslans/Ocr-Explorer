@@ -10,6 +10,8 @@ Valida:
   - Texto sem PII permanece inalterado
 """
 
+import re
+
 import pytest
 
 from app.privacy import (
@@ -132,4 +134,34 @@ class TestSanitizeExtractedData:
 
     def test_label_without_name_is_untouched(self):
         text = "Paciente:\nExames: hemograma"
+        assert sanitize_extracted_data(text) == (text, 0)
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("CNS: 898 0012 3456 7890", r"CNS: PSEUDO_\w{16}"),
+            ("**RG:** 2001002003004", r"\*\*RG:\*\* PSEUDO_\w{16}"),
+            ("RG nº 1234567-X", r"RG nº PSEUDO_\w{16}"),
+            (
+                "Data de Nascimento: 01/02/1980",
+                r"Data de Nascimento: \[BIRTHDATE_REDACTED\]",
+            ),
+            ("Nascida em 01/02/1980", r"Nascida em \[BIRTHDATE_REDACTED\]"),
+            ("Endereço: Rua A, 10, Centro", r"Endereço: \[ADDRESS_REDACTED\]"),
+            ("CEP 60160-230", r"CEP \[ADDRESS_REDACTED\]"),
+        ],
+    )
+    def test_brazilian_identifiers(self, text, expected):
+        assert re.fullmatch(expected, sanitize_extracted_data(text)[0])
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Data do exame: 10/12/2026",
+            "Hemoglobina: 13,5 g/dL",
+            "Leucócitos 7.200 /mm3 (4.000-11.000)",
+            "CRM: 12345-SP",
+        ],
+    )
+    def test_clinical_data_is_kept(self, text):
         assert sanitize_extracted_data(text) == (text, 0)
