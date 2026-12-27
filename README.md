@@ -17,7 +17,7 @@ flowchart LR
 ```
 
 1. A API confere o token JWT, a extensão `.pdf` e descarta qualquer pasta presente no nome do arquivo.
-2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown. Transcrições vazias ou interrompidas são recusadas.
+2. O PDF é enviado à OpenAI, que devolve a transcrição em Markdown e a lista de nomes e endereços citados. Transcrições vazias ou interrompidas são recusadas.
 3. Os dados pessoais são tratados conforme a tabela abaixo.
 4. Somente o texto tratado é gravado, em `data/sanitized`, com um identificador único por documento. O PDF é apagado.
 5. O resultado volta cifrado. Cada etapa fica registrada em `logs/audit.log`.
@@ -27,11 +27,11 @@ Ao iniciar e a cada 24 horas, a API remove os arquivos de `data/` mais antigos q
 | Dado | Tratamento |
 |---|---|
 | CPF, RG e Cartão SUS (CNS) | Pseudônimo `PSEUDO_…`, igual para o mesmo valor e o mesmo salt |
-| Nome após rótulos como `Paciente:` e `Médico Solicitante:` | Pseudônimo `PSEUDO_…` |
+| Nomes reconhecidos pelo modelo ou após rótulos como `Paciente:` | Pseudônimo `PSEUDO_…` |
 | E-mail | `[EMAIL_REDACTED]` |
 | Telefone | `[TELEPHONE_REDACTED]` |
 | Data de nascimento com rótulo | `[BIRTHDATE_REDACTED]` |
-| Endereço com rótulo e CEP | `[ADDRESS_REDACTED]` |
+| Endereços reconhecidos pelo modelo ou com rótulo, e CEP | `[ADDRESS_REDACTED]` |
 
 ## Como rodar
 
@@ -162,6 +162,6 @@ Os testes usam uma pasta temporária e não chamam a OpenAI.
 - **Documentação aberta:** `/docs` e `/openapi.json` descrevem a API sem exigir token.
 - **Dados enviados a terceiros:** o PDF completo segue para a OpenAI antes da pseudonimização. A API pede que a resposta não fique armazenada (`store=False`), mas a política de retenção da OpenAI continua valendo.
 - **Transcrição por modelo generalista:** pode haver erros ou omissões. Confira nomes, valores e unidades com o PDF original.
-- **Detecção por padrões:** nomes, endereços, RG e datas de nascimento sem rótulo permanecem no texto. Revise o resultado antes de compartilhá-lo.
+- **Detecção de dados pessoais:** nomes e endereços sem rótulo dependem de o modelo reconhecê-los, e RG e datas de nascimento sem rótulo permanecem no texto. Revise o resultado antes de compartilhá-lo.
 - **Indicadores antigos:** extrações feitas antes da correção da contagem continuam em dobro em `logs/iso_metrics.json`. Renomeie o arquivo para reiniciar os indicadores.
 - **Transporte:** a API não oferece HTTPS. Em produção, use um proxy com TLS.

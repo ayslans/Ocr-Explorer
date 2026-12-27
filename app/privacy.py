@@ -1,6 +1,6 @@
 import hashlib
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from app.config import Config
 from app.monitor import ISOMetricsTracker
@@ -21,7 +21,9 @@ BIRTHDATE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 ADDRESS_PATTERN = re.compile(
-    r"\bendere[çc]o\b[*_ \t]*:[*_ \t]*([^\n|]+)", re.IGNORECASE
+    r"\bendere[çc]o\b[*_ \t]*:[*_ \t]*(?=[^\s*_])"
+    r"(?!\[ADDRESS_REDACTED\][ \t]*(?:[\n|]|$))([^\n|]+)",
+    re.IGNORECASE,
 )
 CEP_PATTERN = re.compile(r"\b\d{5}-\d{3}\b")
 
@@ -63,19 +65,37 @@ def _replace(
     return pattern.subn(swap, text)
 
 
-def sanitize_extracted_data(raw_text: str) -> tuple[str, int]:
+def _phrase_patterns(phrases: Iterable[str]) -> list[re.Pattern[str]]:
+    """Whole-phrase patterns, longest first, tolerant to case and line breaks."""
+    words = {tuple(p.split()) for p in phrases if len(p.strip()) > 2}
+    return [
+        re.compile(
+            r"(?<!\w)" + r"\s+".join(map(re.escape, w)) + r"(?!\w)", re.IGNORECASE
+        )
+        for w in sorted(words, key=lambda w: (-len(" ".join(w)), w))
+    ]
+
+
+def sanitize_extracted_data(
+    raw_text: str, names: Iterable[str] = (), addresses: Iterable[str] = ()
+) -> tuple[str, int]:
     """
     Applies data minimization and protection:
     1. Detects CNS, RG and CPF numbers and pseudonymizes them.
     2. Detects birth dates, addresses, emails and phones and redacts them.
     3. Detects names and pseudonymizes them.
 
+    The names and addresses given by the caller are protected wherever they appear.
+
     Returns the sanitized text and the count of privacy replacements made.
     """
     sanitized_text = raw_text
     replacements_count = 0
 
+    # Addresses first: they may contain a name or a CEP
     for pattern, replacement in (
+        *((p, lambda _: "[ADDRESS_REDACTED]") for p in _phrase_patterns(addresses)),
+        *((p, generate_pseudonym) for p in _phrase_patterns(names)),
         (CNS_PATTERN, generate_pseudonym),
         (RG_PATTERN, generate_pseudonym),
         (BIRTHDATE_PATTERN, lambda _: "[BIRTHDATE_REDACTED]"),
@@ -115,8 +135,8 @@ def sanitize_extracted_data(raw_text: str) -> tuple[str, int]:
     for match in reversed(matches):
         name_str = match.group(1)
 
-        # Avoid matching generic dictionary words or short text
-        if len(name_str) > 2:
+        # Avoid matching short text or a title whose name is already protected
+        if len(name_str) > 2 and name_str.lower() not in ("dr.", "dra", "dra."):
             pseudo_name = generate_pseudonym(name_str)
 
             # Replace only the name, keeping its label

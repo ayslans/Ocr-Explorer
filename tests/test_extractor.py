@@ -27,11 +27,18 @@ def two_page_pdf(tmp_path):
 def fake_openai(monkeypatch):
     """Devolve (requisição enviada, resposta simulada), ambas editáveis pelo teste."""
     sent: dict = {}
-    reply = {"status": "completed", "text": "texto do laudo"}
+    reply = {"status": "completed", "text": "texto do laudo", "names": []}
 
     def fake_api(request: httpx.Request) -> httpx.Response:
         sent.update(json.loads(request.content), path=request.url.path)
-        content = [{"type": "output_text", "text": reply["text"], "annotations": []}]
+        body = json.dumps(
+            {"markdown": reply["text"], "person_names": reply["names"], "addresses": []}
+        )
+        if reply["status"] == "incomplete":
+            body = body[:30]
+        content = [{"type": "output_text", "text": body, "annotations": []}]
+        if reply.get("refusal"):
+            content = [{"type": "refusal", "refusal": "não posso ajudar"}]
         message = {
             "id": "msg_1",
             "type": "message",
@@ -70,7 +77,7 @@ async def test_pdf_is_transcribed(fake_openai, two_page_pdf, monkeypatch):
 
     text = await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
 
-    assert text == "texto do laudo"
+    assert text.markdown == "texto do laudo"
     assert pages == [2]
     assert sent["path"].endswith("/responses")
     assert sent["store"] is False
@@ -80,7 +87,9 @@ async def test_pdf_is_transcribed(fake_openai, two_page_pdf, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "reply_change", [{"status": "incomplete"}, {"text": ""}], ids=["truncado", "vazio"]
+    "reply_change",
+    [{"status": "incomplete"}, {"text": ""}, {"refusal": True}],
+    ids=["truncado", "vazio", "recusa"],
 )
 async def test_partial_transcription_is_rejected(
     fake_openai, two_page_pdf, reply_change
@@ -102,3 +111,16 @@ async def test_one_extraction_counts_once(
     assert metrics["total_files_processed"] == 1
     assert metrics["total_pages_ocr"] == 2
     assert metrics["total_pii_redacted"] == 1
+
+
+async def test_model_names_reach_sanitization(fake_openai, two_page_pdf):
+    fake_openai[1].update(text="Atendi Ana Lima hoje.", names=["Ana Lima"])
+    _, sanitized, _ = await OpenAIOCRExtractor().extract_and_sanitize(two_page_pdf)
+    assert "Ana Lima" not in sanitized
+
+
+async def test_truncated_reply_does_not_leak_text(fake_openai, two_page_pdf, caplog):
+    fake_openai[1].update(status="incomplete", text="Ana Lima, HIV positivo")
+    with pytest.raises(RuntimeError, match="incompleta") as error:
+        await OpenAIOCRExtractor().extract_text_from_pdf(two_page_pdf)
+    assert "Ana" not in str(error.value) + caplog.text

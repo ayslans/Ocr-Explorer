@@ -165,3 +165,28 @@ class TestSanitizeExtractedData:
     )
     def test_clinical_data_is_kept(self, text):
         assert sanitize_extracted_data(text) == (text, 0)
+
+    def test_unlabelled_names_and_addresses(self):
+        text = "JOÃO DA SILVA mora na Rua A,\n10. João da Silva, Joãozinho."
+        sanitized, _ = sanitize_extracted_data(text, ["João da Silva"], ["Rua A, 10"])
+        pseudonym = generate_pseudonym("João da Silva")
+        assert sanitized == (
+            f"{pseudonym} mora na [ADDRESS_REDACTED]. {pseudonym}, Joãozinho."
+        )
+
+    def test_address_containing_name_and_cep_is_fully_redacted(self):
+        text = "Endereço: Rua Ana Lima, 5, CEP 60160-230"
+        result = sanitize_extracted_data(
+            text, ["Ana Lima"], ["Rua Ana Lima, 5, CEP 60160-230"]
+        )
+        assert result == ("Endereço: [ADDRESS_REDACTED]", 1)
+
+    def test_title_is_not_pseudonymized_twice(self):
+        sanitized, _ = sanitize_extracted_data(
+            "Médico: Dr. Carlos Lima", ["Carlos Lima"]
+        )
+        assert sanitized == f"Médico: Dr. {generate_pseudonym('Carlos Lima')}"
+
+    def test_short_names_from_model_are_ignored(self):
+        text = "Vitamina B e D"
+        assert sanitize_extracted_data(text, ["B", ""]) == (text, 0)
