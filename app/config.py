@@ -11,6 +11,9 @@ class Config:
     MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "")
     MISTRAL_MODEL = os.getenv("MISTRAL_MODEL", "mistral-ocr-latest")
 
+    # Clients must send this value in the X-API-Key header; blank disables authentication
+    API_KEY = os.getenv("API_KEY", "")
+
     # LGPD settings
     ANONYMIZATION_SALT = os.getenv("ANONYMIZATION_SALT", "default_salt_needs_change")
     DATA_RETENTION_DAYS = int(os.getenv("DATA_RETENTION_DAYS", "30"))
@@ -28,6 +31,9 @@ class Config:
 
         CRYPTO_KEY = CryptoEngine.generate_key()
         os.environ["CRYPTO_KEY"] = CRYPTO_KEY
+        print(
+            "[WARNING] CRYPTO_KEY is not set: using a temporary key, so clients cannot decrypt /extract responses!"
+        )
 
     @classmethod
     def validate(cls):
@@ -39,13 +45,17 @@ class Config:
             print(
                 "[WARNING] MISTRAL_API_KEY is not set or is using the default placeholder!"
             )
-        if cls.ANONYMIZATION_SALT == "lgpd_deterministic_salt_change_me_12345":
+        if not cls.API_KEY:
+            print(
+                "[WARNING] API_KEY is not set: the API accepts unauthenticated calls!"
+            )
+        if cls.ANONYMIZATION_SALT in (
+            "",
+            "default_salt_needs_change",
+            "lgpd_deterministic_salt_change_me_12345",
+        ):
             print(
                 "[WARNING] ANONYMIZATION_SALT is using the default placeholder! Please change it for production security."
-            )
-        if not os.getenv("CRYPTO_KEY"):
-            print(
-                f"[INFO] CRYPTO_KEY não foi configurada. Gerada chave dinâmica de trânsito: {cls.CRYPTO_KEY}"
             )
 
         # Ensure log and data directories exist

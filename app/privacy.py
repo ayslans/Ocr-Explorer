@@ -12,7 +12,12 @@ PHONE_PATTERN = re.compile(r"\b\(?\d{2}\)?\s?\d{4,5}-?\d{4}\b")
 # Standard name indicator in medical summaries
 # e.g., "Nome do Paciente: João da Silva", "Paciente: Maria Souza"
 PATIENT_NAME_PATTERN = re.compile(
-    r"(?i)(?:nome\s+do\s+paciente|paciente|medico|médico|dr\.|dra\.)\s*:\s*([A-Za-zÀ-ÖØ-öø-ÿ\s\.\-]+?)(?=\r|\n|$)",
+    r"(?:nome\s+d[oa]\s+paciente|paciente|m[eé]dic[oa](?:\(a\))?"
+    r"(?:\s+(?:solicitante|requisitante|respons[aá]vel|assistente))?|dr\.|dra\.)"
+    r"[*_\s]*:[*_\s]*"
+    # Name: words up to the first other character, never swallowing the next "Label:"
+    r"([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ.'\-]*(?:[ \t]+[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ.'\-]*)*)"
+    r"(?![\w.'\-]|[*_ \t]*:)",
     re.IGNORECASE,
 )
 
@@ -67,21 +72,15 @@ def sanitize_extracted_data(raw_text: str) -> tuple[str, int]:
     matches = list(PATIENT_NAME_PATTERN.finditer(sanitized_text))
     # Process from end to start to not mess up indices
     for match in reversed(matches):
-        full_match_str = match.group(0)
-        name_str = match.group(1).strip()
+        name_str = match.group(1)
 
         # Avoid matching generic dictionary words or short text
-        if len(name_str) > 2 and "\n" not in name_str:
+        if len(name_str) > 2:
             pseudo_name = generate_pseudonym(name_str)
-            # Reconstruct the string with the pseudonymized name
-            prefix = full_match_str.split(":")[0]
-            new_match_str = f"{prefix}: {pseudo_name}"
 
-            # Replace only the specific occurrence
-            start, end = match.span()
-            sanitized_text = (
-                sanitized_text[:start] + new_match_str + sanitized_text[end:]
-            )
+            # Replace only the name, keeping its label
+            start, end = match.span(1)
+            sanitized_text = sanitized_text[:start] + pseudo_name + sanitized_text[end:]
             replacements_count += 1
             ISOMetricsTracker.record_leak_prevention()
 

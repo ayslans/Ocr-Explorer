@@ -6,6 +6,7 @@ objetos reutilizáveis (FastAPI TestClient, chaves crypto, etc.).
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -15,15 +16,17 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# Variáveis de ambiente de teste (evitar usar credenciais reais)
-os.environ.setdefault("MISTRAL_API_KEY", "test_mock_key_for_pytest")
-os.environ.setdefault("MISTRAL_MODEL", "mistral-ocr-latest")
-os.environ.setdefault("ANONYMIZATION_SALT", "pytest_salt_deterministic_12345")
-os.environ.setdefault("DATA_RETENTION_DAYS", "30")
-os.environ.setdefault("AUDIT_LOG_PATH", "logs/audit_test.log")
-os.environ.setdefault("ISO_METRICS_PATH", "logs/iso_metrics_test.json")
-os.environ.setdefault("DATA_DIR", "data")
-os.environ.setdefault("AIKIDO_API_KEY", "test_aikido_key")
+# Sobrescreve o ambiente: a rota /quality roda os testes herdando o .env real
+os.environ["MISTRAL_API_KEY"] = "test_mock_key_for_pytest"
+os.environ["MISTRAL_MODEL"] = "mistral-ocr-latest"
+os.environ["ANONYMIZATION_SALT"] = "pytest_salt_deterministic_12345"
+os.environ["DATA_RETENTION_DAYS"] = "30"
+os.environ["AUDIT_LOG_PATH"] = "logs/audit_test.log"
+os.environ["ISO_METRICS_PATH"] = "logs/iso_metrics_test.json"
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="ocr_tests_")
+os.environ["API_KEY"] = ""
+os.environ["CRYPTO_KEY"] = ""
+os.environ["AIKIDO_API_KEY"] = "test_aikido_key"
 
 
 @pytest.fixture

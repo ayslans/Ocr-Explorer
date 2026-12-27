@@ -2,20 +2,22 @@
 test_api.py — Testes de integração para as rotas FastAPI (app/main.py).
 
 Valida:
-  - GET / (health check, retorna status com credential scan e quality)
+  - GET /quality (health check, retorna status com credential scan e quality)
   - POST /extract rejeita arquivos não-PDF
   - POST /extract processa PDF e retorna payload criptografado
   - Payload criptografado é decifrável com a chave correta
 """
 
 import json
+import os
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Config
 from app.crypto import CryptoEngine
-from app.main import app
+from app.main import app, enforce_lgpd_retention
 
 
 @pytest.fixture
@@ -25,7 +27,19 @@ def client():
 
 
 class TestHealthRoute:
-    """Testes para GET /"""
+    """Testes para GET /quality"""
+
+    @pytest.fixture(autouse=True)
+    def fake_tools(self, monkeypatch):
+        """Sem isto, /quality roda o pytest, que chama /quality outra vez."""
+
+        async def fake_run(command):
+            return {"status": "SUCCESS", "returncode": 0}
+
+        monkeypatch.setattr("app.main.run_subprocess_tool", fake_run)
+        monkeypatch.setattr(
+            "app.main.scan_all_credentials", lambda _: {"overall_status": "CLEAN"}
+        )
 
     def test_health_returns_200(self, client: TestClient):
         response = client.get("/quality")
@@ -99,3 +113,52 @@ class TestExtractRoute:
         # Não deve conter texto legível do relatório
         assert "Paciente" not in encrypted
         assert "CPF" not in encrypted
+
+    @pytest.mark.security
+    @pytest.mark.parametrize("prefix", ["../", "..\\\\", "/pasta/", "C:\\\\pasta\\\\"])
+    def test_client_folder_is_dropped(self, client: TestClient, prefix: str):
+        body = (
+            '--x\r\nContent-Disposition: form-data; name="file"; '
+            f'filename="{prefix}laudo.pdf"\r\n'
+            "Content-Type: application/pdf\r\n\r\n%PDF-1.4\r\n--x--\r\n"
+        )
+        response = client.post(
+            "/extract",
+            content=body.encode(),
+            headers={"Content-Type": "multipart/form-data; boundary=x"},
+        )
+        assert response.status_code == 200
+        assert response.json()["filename"] == "laudo.pdf"
+
+
+@pytest.mark.security
+class TestApiKey:
+    """Autenticação pelo cabeçalho X-API-Key."""
+
+    @pytest.mark.parametrize(
+        ("headers", "status"),
+        [({}, 401), ({"X-API-Key": "errada"}, 401), ({"X-API-Key": "certa"}, 400)],
+    )
+    def test_key_is_enforced_when_configured(
+        self, client: TestClient, monkeypatch, headers, status
+    ):
+        monkeypatch.setattr(Config, "API_KEY", "certa", raising=False)
+        # 400 = passou pela autenticação e parou na validação do PDF
+        files = {"file": ("a.txt", b"x", "text/plain")}
+        assert (
+            client.post("/extract", files=files, headers=headers).status_code == status
+        )
+
+
+def test_retention_covers_raw_and_sanitized(tmp_path, monkeypatch):
+    monkeypatch.setattr(Config, "DATA_DIR", tmp_path)
+    expired = time.time() - (Config.DATA_RETENTION_DAYS + 1) * 86400
+    for folder in ("raw", "sanitized"):
+        (tmp_path / folder).mkdir()
+        for name in ("old.txt", "new.txt"):
+            (tmp_path / folder / name).write_text("x")
+        os.utime(tmp_path / folder / "old.txt", (expired, expired))
+
+    enforce_lgpd_retention()
+
+    assert sorted(f.name for f in tmp_path.rglob("*.txt")) == ["new.txt", "new.txt"]

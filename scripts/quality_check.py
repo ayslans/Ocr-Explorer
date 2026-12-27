@@ -2,7 +2,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from scripts.credential_scan import scan_all_credentials
+from scripts.credential_scan import find_exe, scan_all_credentials
 
 
 def run_tool(name: str, command: list[str]) -> bool:
@@ -27,14 +27,13 @@ def run_tool(name: str, command: list[str]) -> bool:
 
 def main():
     workspace = Path(__file__).resolve().parents[1]
-    venv_bin = workspace / ".venv" / "Scripts"
 
     # Executables
-    black_exe = str(venv_bin / "black.exe")
-    ruff_exe = str(venv_bin / "ruff.exe")
-    vulture_exe = str(venv_bin / "vulture.exe")
-    pytest_exe = str(venv_bin / "pytest.exe")
-    mypy_exe = str(venv_bin / "mypy.exe")
+    black_exe = find_exe("black", workspace)
+    ruff_exe = find_exe("ruff", workspace)
+    vulture_exe = find_exe("vulture", workspace)
+    pytest_exe = find_exe("pytest", workspace)
+    mypy_exe = find_exe("mypy", workspace)
 
     app_dir = str(workspace / "app")
 

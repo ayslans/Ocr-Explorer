@@ -10,6 +10,7 @@ Valida:
   - Texto sem PII permanece inalterado
 """
 
+import pytest
 
 from app.privacy import (
     CPF_PATTERN,
@@ -108,3 +109,27 @@ class TestSanitizeExtractedData:
         _, count = sanitize_extracted_data(sample_medical_text)
         # Pelo menos: 1 CPF + 1 email + 1 telefone + nomes = mínimo 4
         assert count >= 4, f"Esperado >= 4 substituições, obteve {count}"
+
+    @pytest.mark.parametrize(
+        ("text", "name", "kept"),
+        [
+            (
+                "Médico Solicitante: Dr. Carlos Ferreira",
+                "Carlos",
+                "Médico Solicitante:",
+            ),
+            ("**Paciente:** Maria Souza", "Maria", "**Paciente:** "),
+            ("**Paciente**: Maria Souza", "Maria", "**Paciente**: "),
+            ("Paciente: Ana Lima, 42 anos", "Ana", ", 42 anos"),
+            ("Paciente: Ana Lima CPF: 123.456.789-00", "Ana", " CPF: PSEUDO_"),
+            ("Paciente:\nAna Lima", "Ana", "Paciente:\n"),
+        ],
+    )
+    def test_name_formats(self, text: str, name: str, kept: str):
+        sanitized, _ = sanitize_extracted_data(text)
+        assert name not in sanitized
+        assert kept in sanitized
+
+    def test_label_without_name_is_untouched(self):
+        text = "Paciente:\nExames: hemograma"
+        assert sanitize_extracted_data(text) == (text, 0)

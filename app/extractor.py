@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import time
 from pathlib import Path
 
@@ -72,9 +73,15 @@ class MistralOCRExtractor:
                 return mock_text
 
             # Execute async OCR call using context manager for safe cleanups
+            pdf_bytes = await asyncio.to_thread(pdf_path.read_bytes)
+            pdf_base64 = base64.b64encode(pdf_bytes).decode()
             async with Mistral(api_key=Config.MISTRAL_API_KEY) as client:
                 response = await client.ocr.process_async(
-                    model=self.model, document={"type": "local", "path": str(pdf_path)}
+                    model=self.model,
+                    document={
+                        "type": "document_url",
+                        "document_url": f"data:application/pdf;base64,{pdf_base64}",
+                    },
                 )
 
             # Combine all text pages
